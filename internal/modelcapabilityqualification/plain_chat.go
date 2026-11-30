@@ -122,17 +122,25 @@ func IsExactPlainChatResponse(contentType string, body []byte, model string, usa
 }
 
 func readExactChatProbeResponse(contentType, model, cacheProfile string, limit int, reader io.Reader) (plainChatProbeResponse, adapters.Usage, int, error) {
-	const maxBytes = 1 << 20
-	body, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
-	if err != nil || len(body) > maxBytes {
-		return plainChatProbeResponse{}, adapters.Usage{}, len(body), fmt.Errorf("cannot read bounded Chat response")
-	}
-	usage, present, err := adapters.ParseOpenAICompatibleUsageWithCacheProfile(body, adapters.EndpointChatCompletions, metering.UsageSourceUpstream, cacheProfile)
-	if err != nil || !present {
-		return plainChatProbeResponse{}, adapters.Usage{}, len(body), fmt.Errorf("Chat Probe response has no valid provider usage")
+	body, usage, err := readChatProbeProviderUsage(reader, cacheProfile)
+	if err != nil {
+		return plainChatProbeResponse{}, adapters.Usage{}, len(body), err
 	}
 	response, err := parsePlainChatProbeResponse(contentType, body, model, usage, limit, cacheProfile)
 	return response, usage, len(body), err
+}
+
+func readChatProbeProviderUsage(reader io.Reader, cacheProfile string) ([]byte, adapters.Usage, error) {
+	const maxBytes = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if err != nil || len(body) > maxBytes {
+		return body, adapters.Usage{}, fmt.Errorf("cannot read bounded Chat response")
+	}
+	usage, present, err := adapters.ParseOpenAICompatibleUsageWithCacheProfile(body, adapters.EndpointChatCompletions, metering.UsageSourceUpstream, cacheProfile)
+	if err != nil || !present {
+		return body, adapters.Usage{}, fmt.Errorf("Chat Probe response has no valid provider usage")
+	}
+	return body, usage, nil
 }
 
 func validChatProbeMediaTokens(raw json.RawMessage, prompt int) bool {
@@ -154,10 +162,21 @@ func observedChatProbeWithoutThinking(response plainChatProbeResponse, usage ada
 }
 
 func parsePlainChatProbeResponse(contentType string, body []byte, model string, usage adapters.Usage, limit int, cacheProfile string) (plainChatProbeResponse, error) {
+	response, err := parseChatProbeModelAndUsage(contentType, body, model, usage, 1, limit, cacheProfile)
+	if err != nil {
+		return response, err
+	}
+	if response.Choices[0].Finish != "stop" || !plainChatProbeAssistantText(response) {
+		return response, fmt.Errorf("exact Chat response lacks completed assistant text")
+	}
+	return response, nil
+}
+
+func parseChatProbeModelAndUsage(contentType string, body []byte, model string, usage adapters.Usage, minimum, limit int, cacheProfile string) (plainChatProbeResponse, error) {
 	var response plainChatProbeResponse
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil || mediaType != "application/json" || usage.Source != metering.UsageSourceUpstream ||
-		usage.PromptTokens <= 0 || usage.CompletionTokens <= 0 || usage.CompletionTokens > limit || usage.ValidateContract() != nil ||
+		usage.PromptTokens <= 0 || usage.CompletionTokens < minimum || usage.CompletionTokens > limit || usage.ValidateContract() != nil ||
 		strictjson.Validate(body) != nil || json.Unmarshal(body, &response) != nil || response.Model != model || len(response.Choices) != 1 {
 		return response, fmt.Errorf("invalid exact Chat response")
 	}
@@ -176,13 +195,14 @@ func parsePlainChatProbeResponse(contentType string, body []byte, model string, 
 	} else if visibleOrInclusive != usage.CompletionTokens {
 		return response, fmt.Errorf("exact Chat completion count differs from provider usage")
 	}
-	choice := response.Choices[0]
-	if choice.Finish != "stop" || choice.Message.Role != "assistant" || len(choice.Message.Tools) != 0 ||
-		(len(choice.Message.Function) != 0 && string(choice.Message.Function) != "null") ||
-		strings.TrimSpace(choice.Message.Refusal) != "" || strings.TrimSpace(choice.Message.Content) == "" {
-		return response, fmt.Errorf("exact Chat response lacks completed assistant text")
-	}
 	return response, nil
+}
+
+func plainChatProbeAssistantText(response plainChatProbeResponse) bool {
+	message := response.Choices[0].Message
+	return message.Role == "assistant" && len(message.Tools) == 0 &&
+		(len(message.Function) == 0 || string(message.Function) == "null") &&
+		strings.TrimSpace(message.Refusal) == "" && strings.TrimSpace(message.Content) != ""
 }
 
 func ObservePlainChatReasoning(b Binding, contentType string, reader io.Reader) (adapters.Usage, int, error) {

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uniroute/unirouter/internal/adapters"
 	"github.com/uniroute/unirouter/internal/auth"
+	"github.com/uniroute/unirouter/internal/metering"
 	"github.com/uniroute/unirouter/internal/middleware"
 	"github.com/uniroute/unirouter/internal/modelcapabilityqualification"
 	"github.com/uniroute/unirouter/internal/modeldeployment"
@@ -82,6 +83,8 @@ type modelCapabilityProbeResult struct {
 	ToolCallObserved         bool   `json:"tool_call_observed,omitempty"`
 	StructuredObserved       bool   `json:"structured_output_observed,omitempty"`
 	EvidenceRef              string `json:"evidence_ref,omitempty"`
+
+	ObservedUsage *modelCapabilityObservedUsage `json:"observed_usage,omitempty"`
 }
 
 type modelCapabilityApprovalResult struct {
@@ -151,6 +154,8 @@ type modelCapabilityProbeView struct {
 	ToolCallObserved           bool                          `json:"tool_call_observed,omitempty"`
 	StructuredObserved         bool                          `json:"structured_output_observed,omitempty"`
 	TestedAt                   time.Time                     `json:"tested_at"`
+
+	ObservedUsage *modelCapabilityObservedUsage `json:"observed_usage,omitempty"`
 }
 
 type modelCapabilitySnapshot struct {
@@ -200,6 +205,14 @@ type modelCapabilitySnapshot struct {
 	Actor                     canonicalOperationProbeActorSnapshot
 }
 
+type modelCapabilityObservedUsage struct {
+	PromptTokens     int                     `json:"prompt_tokens"`
+	CompletionTokens int                     `json:"completion_tokens"`
+	TotalTokens      int                     `json:"total_tokens"`
+	Source           string                  `json:"source"`
+	Authority        metering.UsageAuthority `json:"authority"`
+}
+
 type modelCapabilityProbeOutcome struct {
 	DispatchState            string
 	OutcomeAmbiguous         bool
@@ -217,6 +230,7 @@ type modelCapabilityProbeOutcome struct {
 	PromptTokens             int64
 	CompletionTokens         int64
 	TotalTokens              int64
+	ObservedUsage            *modelCapabilityObservedUsage
 	CacheReadCounterObserved bool
 	CachedTokens             int64
 	ResponseBytes            int
@@ -790,6 +804,26 @@ func resolveModelCapabilityProbeResponseValidator(snapshot modelCapabilitySnapsh
 
 	case modelcapabilityqualification.ChatInlineJPEGProbeID:
 		return func(_ context.Context, _ adapters.Adapter, response *http.Response, outcome modelCapabilityProbeOutcome, _ time.Time) modelCapabilityProbeOutcome {
+			if snapshot.ProbeContractVersion == modelcapabilityqualification.ChatInlineJPEGDeepSeek128Version {
+				observation := snapshot.imageChallenge.ObserveDeepSeek128(response.Header.Get("Content-Type"), response.Body)
+				outcome.ResponseBytes = observation.ResponseBytes
+				outcome.FinishReason = observation.FinishReason
+				usage := observation.Usage
+				if usage.Authority == metering.UsageAuthorityProviderReported {
+					outcome.ObservedUsage = &modelCapabilityObservedUsage{
+						PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens,
+						Source: usage.Source, Authority: usage.Authority,
+					}
+				}
+				if observation.ContractErrorCode != "" {
+					outcome.ReasonCode = "provider_vision_contract_invalid"
+					outcome.ContractErrorCode = observation.ContractErrorCode
+					return outcome
+				}
+				outcome.ReportedModel = snapshot.DataBinding.ExpectedUpstreamModel
+				outcome.PromptTokens, outcome.CompletionTokens, outcome.TotalTokens = int64(usage.PromptTokens), int64(usage.CompletionTokens), int64(usage.TotalTokens)
+				return outcome
+			}
 			usage, size, err := snapshot.imageChallenge.Observe(response.Header.Get("Content-Type"), response.Body)
 			outcome.ResponseBytes = size
 			if err != nil {
@@ -1414,6 +1448,9 @@ func modelCapabilityProbeResponseSummaryFields(outcome modelCapabilityProbeOutco
 		"structured_output_observed":  outcome.StructuredObserved,
 		"usage":                       map[string]int64{"prompt_tokens": outcome.PromptTokens, "completion_tokens": outcome.CompletionTokens, "total_tokens": outcome.TotalTokens},
 	}
+	if outcome.ObservedUsage != nil {
+		fields["observed_usage"] = outcome.ObservedUsage
+	}
 	if outcome.DiagnosticStage != "" && !outcome.ContractSuccess {
 		fields["diagnostic_stage"] = outcome.DiagnosticStage
 	}
@@ -1530,6 +1567,7 @@ UPDATE model_deployment_capabilities
 		StatusCode: outcome.StatusCode, LatencyMS: outcome.LatencyMS, ReportedModel: outcome.ReportedModel,
 		FinishReason: outcome.FinishReason, PromptTokens: outcome.PromptTokens,
 		CompletionTokens: outcome.CompletionTokens, TotalTokens: outcome.TotalTokens,
+		ObservedUsage:            outcome.ObservedUsage,
 		CacheReadCounterObserved: outcome.CacheReadCounterObserved, CachedTokens: outcome.CachedTokens,
 		ReasoningObserved: outcome.ReasoningObserved, ToolCallObserved: outcome.ToolCallObserved,
 		StructuredObserved: outcome.StructuredObserved,
@@ -2028,12 +2066,15 @@ SELECT probe.capability_probe_id,probe.credential_binding_id,probe.success,
 				CompletionTokens int64 `json:"completion_tokens"`
 				TotalTokens      int64 `json:"total_tokens"`
 			} `json:"usage"`
+
+			ObservedUsage *modelCapabilityObservedUsage `json:"observed_usage"`
 		}
 		_ = json.Unmarshal(responseSummary, &summary)
 		diagnostic := modelcapabilityqualification.CanonicalizeKimiChatDiagnostic(
 			summary.ContractErrorCode, summary.DiagnosticMember,
 		)
 		latest.FinishReason = summary.FinishReason
+		latest.ObservedUsage = summary.ObservedUsage
 		latest.ContractErrorCode = diagnostic.Code
 		if summary.DiagnosticStage != "" {
 			streamDiagnostic := modelcapabilityqualification.CanonicalizeOpenAIChatFunctionToolsDiagnostic(summary.DiagnosticStage, summary.DiagnosticMember)
