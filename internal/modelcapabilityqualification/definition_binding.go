@@ -24,6 +24,7 @@ var dataProbeImplementations = map[string]func(Binding, modelprofile.Profile) bo
 		return modelprofile.NativeInlineJPEGProfile(p) && b.CapabilityID == modelprofile.CapabilityVision && p.UpstreamModelIDs[0] == b.ExpectedUpstreamModel
 	},
 	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGProbeVersion:                               chatInlineJPEGComposition,
+	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGDeepSeek128Version:                         chatInlineJPEGComposition,
 	PlainChatReasoningProbeID + "@" + PlainChatReasoningProbeVersion:                       plainChatReasoningComposition,
 	DeepSeekProviderCompletionProbeContractID + "@1.0.0":                                   validExistingFamilyStreamComposition,
 	DeepSeekProviderCompletionProbeContractID + "@" + DeepSeekMeaningfulStreamProbeVersion: validExistingFamilyStreamComposition,

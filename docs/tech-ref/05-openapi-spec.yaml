@@ -8209,7 +8209,8 @@ components:
         contract_error_code: { $ref: "#/components/schemas/ModelCapabilityContractErrorCode" }
         diagnostic_stage: { type: string, enum: [sse, frame_json, normalization, model_identity, envelope, usage, frame_shape, stream_state, terminal, read], description: "Fixed stream Probe failure stage. Diagnostic only; raw frame and provider model are not returned." }
         diagnostic_member: { type: string, maxLength: 64, pattern: '^[A-Za-z0-9_.-]{1,64}$', description: "Fixed reason when diagnostic_stage is present; otherwise a bounded provider-controlled member identifier. Diagnostic only, never capability, usage, billing or routing authority." }
-        finish_reason: { type: string }
+        finish_reason: { type: string, description: "DeepSeek Flash JPEG Probe 1.1.0 reports a fixed finish reason when available, including missing or unknown." }
+        observed_usage: { $ref: "#/components/schemas/ModelCapabilityObservedUsage" }
         prompt_tokens: { type: integer, format: int64, minimum: 0 }
         completion_tokens: { type: integer, format: int64, minimum: 0 }
         total_tokens: { type: integer, format: int64, minimum: 0 }
@@ -8237,7 +8238,7 @@ components:
         protocol_profile_id: { type: string, enum: [protocol.deepseek-openai-chat.v4, protocol.deepseek-openai-chat.v5, protocol.deepseek-openai-chat.v6, protocol.deepseek-openai-chat.v7, protocol.glm-openai-chat.glm5v.v5, protocol.glm-openai-chat.v5, protocol.glm-openai-chat.v6, protocol.glm-openai-chat.v7, protocol.glm-openai-chat.v8, protocol.glm-openai-chat.v9, protocol.glm-openai-chat.v10, protocol.glm-openai-chat.glm5v.v6, openai.chat_completions, protocol.kimi-openai-chat.v5, protocol.kimi-openai-chat.v6, protocol.kimi-openai-chat.k3.v5, protocol.kimi-openai-chat.k3.v6, protocol.kimi-openai-chat.k3.v7, protocol.kimi-openai-chat.k3.v8, protocol.minimax-m2-openai-chat.v7, protocol.minimax-m2-openai-chat.v8, protocol.minimax-m27-openai-chat.v1, protocol.minimax-m3-openai-chat.v9, protocol.minimax-m3-openai-chat.v10, protocol.minimax-m3-openai-chat.v11, protocol.minimax-m31-openai-chat.v1, protocol.minimax-m31-openai-chat.v2, protocol.minimax-m31-openai-chat.v3, protocol.mimo-openai-chat.v5, protocol.mimo-openai-chat.v6, protocol.mimo-openai-chat.v7, protocol.openai-compatible-text-chat.v1, protocol.openai-compatible-text-chat-completion-limit.v1, protocol.qwen-openai-chat.flash.v7, protocol.qwen-openai-chat.flash.v8, protocol.qwen-openai-chat.hybrid.v1, protocol.qwen-openai-chat.hybrid.v2, protocol.qwen-openai-chat.hybrid.v3, protocol.qwen-openai-chat.hosted-split.v1, protocol.qwen-openai-chat.hosted-split.v2, protocol.qwen-openai-chat.omni-text.v1, unirouter.openai.responses.text-tools.v3, unirouter.openai.responses.inline-jpeg.v1, unirouter.anthropic.messages.inline-jpeg.v1, unirouter.anthropic.messages.text-tools.v3] }
         protocol_profile_version: { type: string, enum: [1.0.0] }
         probe_contract_id: { type: string, enum: [unirouter.capability-probe.deepseek-chat-stream-tools.v1, unirouter.capability-probe.deepseek-chat-stream-tools.v2, unirouter.capability-probe.kimi-chat-stream-tools.v1, unirouter.capability-probe.minimax-m3-chat-stream-tools.v1, unirouter.capability-probe.deepseek-chat-sse.v1, unirouter.capability-probe.deepseek-chat-reasoning.v1, unirouter.capability-probe.deepseek-chat-reasoning-effort.v1, unirouter.capability-probe.deepseek-chat-function-tools.v1, unirouter.capability-probe.deepseek-chat-json-object.v1, unirouter.capability-probe.glm-chat-function-tools.v1, unirouter.capability-probe.glm-toggle-chat-function-tools.v1, unirouter.capability-probe.glm-chat-stream-tools.v1, unirouter.capability-probe.kimi-chat-sse.v1, unirouter.capability-probe.kimi-chat-reasoning.v1, unirouter.capability-probe.kimi-chat-reasoning-effort.v1, unirouter.capability-probe.kimi-chat-function-tools.v1, unirouter.capability-probe.kimi-chat-json-object.v1, unirouter.capability-probe.minimax-chat-function-tools.v1, unirouter.capability-probe.minimax-payg-m2-chat-function-tools.v1, unirouter.capability-probe.minimax-m27-chat-stream-tools.v1, unirouter.capability-probe.mimo-chat-function-tools.v1, unirouter.capability-probe.minimax-payg-m3-chat-function-tools.v1, unirouter.capability-probe.native-client-tool-continuation.v1, unirouter.capability-probe.plain-chat-reasoning.v1, unirouter.capability-probe.chat-inline-jpeg.v1, unirouter.capability-probe.chat-inline-wav.v1, unirouter.capability-probe.chat-inline-video.v1, unirouter.capability-probe.chat-inline-text-file.v1, unirouter.capability-probe.native-inline-jpeg.v1, unirouter.capability-probe.qwen-chat-stream-tools.v1, unirouter.capability-probe.qwen-chat-stream-tools.v2] }
-        probe_contract_version: { type: string, enum: [1.0.0, 2.0.0, 3.0.0, 4.0.0], description: "Exact version is selected by the model, operation, capability, Execution Profile, and protocol-profile tuple. DeepSeek streamed-tools v3 qualifies current deepseek-flash default effort through an exact immutable data binding; historical v1/v2 remain unchanged." }
+        probe_contract_version: { type: string, enum: [1.0.0, 1.1.0, 2.0.0, 3.0.0, 4.0.0], description: "Exact version is selected by the model, operation, capability, Execution Profile, and protocol-profile tuple. DeepSeek streamed-tools v3 qualifies current deepseek-flash default effort through an exact immutable data binding; historical v1/v2 remain unchanged." }
         probe_available: { type: boolean }
         probe_availability_reason_code: { type: string }
         planned_provider_requests:
@@ -8271,7 +8272,8 @@ components:
         status_code: { type: integer, minimum: 0, maximum: 599 }
         latency_ms: { type: integer, format: int64, minimum: 0 }
         reported_model: { type: string, maxLength: 200 }
-        finish_reason: { type: string }
+        finish_reason: { type: string, description: "DeepSeek Flash JPEG Probe 1.1.0 reports a fixed finish reason when available, including missing or unknown." }
+        observed_usage: { $ref: "#/components/schemas/ModelCapabilityObservedUsage" }
         prompt_tokens: { type: integer, format: int64, minimum: 0 }
         completion_tokens: { type: integer, format: int64, minimum: 0 }
         total_tokens: { type: integer, format: int64, minimum: 0 }
@@ -8281,6 +8283,17 @@ components:
         tool_call_observed: { type: boolean }
         structured_output_observed: { type: boolean }
         evidence_ref: { type: string, pattern: '^capability_probe:[1-9][0-9]*$' }
+    ModelCapabilityObservedUsage:
+      type: object
+      additionalProperties: false
+      description: Validated provider-reported usage for DeepSeek Flash JPEG Probe 1.1.0. An explicit zero is reported and the object can accompany a failed Probe. An absent object indicates no verified observation.
+      required: [prompt_tokens, completion_tokens, total_tokens, source, authority]
+      properties:
+        prompt_tokens: { type: integer, format: int64, minimum: 1 }
+        completion_tokens: { type: integer, format: int64, minimum: 0 }
+        total_tokens: { type: integer, format: int64, minimum: 1 }
+        source: { type: string, enum: [upstream] }
+        authority: { type: string, enum: [provider_reported] }
     ModelCapabilityContractErrorCode:
       type: string
       description: Stable contract failure category. Provider-controlled member identifiers are reported separately and never alter this code identity.
@@ -8315,6 +8328,9 @@ components:
         - delivery_shape
         - structured_output
         - finish_reason
+        - vision_answer_format
+        - vision_answer_wrong_code
+        - vision_answer_mismatch
         - finish_reason_changed
         - usage
         - usage_total

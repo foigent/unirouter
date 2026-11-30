@@ -11,6 +11,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"io"
+	"math"
 	"slices"
 	"strings"
 
@@ -19,10 +20,12 @@ import (
 )
 
 const (
-	ChatInlineJPEGProbeID          = "unirouter.capability-probe.chat-inline-jpeg.v1"
-	ChatInlineJPEGProbeVersion     = "1.0.0"
-	chatInlineJPEGProbeOutputLimit = 24
-	InlineJPEGChallengeQuestion    = "This image contains a 2-row by 3-column grid of colored blocks. Reading top row left to right then bottom row left to right, give exactly six digits and nothing else. Red=1, green=2, blue=3, yellow=4."
+	ChatInlineJPEGProbeID            = "unirouter.capability-probe.chat-inline-jpeg.v1"
+	ChatInlineJPEGProbeVersion       = "1.0.0"
+	ChatInlineJPEGDeepSeek128Version = "1.1.0"
+	DeepSeekJPEGOutputLimit          = 128
+	chatInlineJPEGProbeOutputLimit   = 24
+	InlineJPEGChallengeQuestion      = "This image contains a 2-row by 3-column grid of colored blocks. Reading top row left to right then bottom row left to right, give exactly six digits and nothing else. Red=1, green=2, blue=3, yellow=4."
 )
 
 type chatInlineJPEGWire struct {
@@ -32,6 +35,7 @@ type chatInlineJPEGWire struct {
 	effort                     string
 	requireReportedImageTokens bool
 	disableQwenThinking        bool
+	reportDeepSeek128          bool
 }
 
 func chatInlineJPEGComposition(b Binding, p modelprofile.Profile) bool {
@@ -44,6 +48,17 @@ func chatInlineJPEGRequestWire(b Binding, p modelprofile.Profile) (chatInlineJPE
 		!slices.Equal(p.UpstreamModelIDs, []string{b.ExpectedUpstreamModel}) {
 		return chatInlineJPEGWire{}, false
 	}
+	// The new contract is scoped to the same exact published DeepSeek Flash
+	// Definition. Historical and other providers still select 1.0.0.
+	if b.ProbeContractVersion == ChatInlineJPEGDeepSeek128Version &&
+		(b.OperationID != modelprofile.OperationOpenAIChat || b.ExpectedProvider != "deepseek" ||
+			b.ExpectedUpstreamModel != "deepseek-flash" || p.ID != "deepseek.v4.1-flash.api" ||
+			p.Version != "1.2.0" || p.ProtocolProfile != modelprofile.DeepSeekInlineJPEGProtocol) {
+		return chatInlineJPEGWire{}, false
+	}
+	if b.ProbeContractVersion != ChatInlineJPEGProbeVersion && b.ProbeContractVersion != ChatInlineJPEGDeepSeek128Version {
+		return chatInlineJPEGWire{}, false
+	}
 	var provider, endpoint, reasoning, cache string
 	var wire chatInlineJPEGWire
 	switch p.ProtocolProfile {
@@ -51,6 +66,9 @@ func chatInlineJPEGRequestWire(b Binding, p modelprofile.Profile) (chatInlineJPE
 		provider, endpoint, reasoning, cache = "deepseek", modelprofile.EndpointClassDeepSeekOfficialOpenAI,
 			"reasoning.deepseek-v4-flash-thinking-toggle.v5", "cache-usage.deepseek-v4.v1"
 		wire = chatInlineJPEGWire{outputField: "max_tokens", outputLimit: chatInlineJPEGProbeOutputLimit, thinking: "disabled"}
+		if b.ProbeContractVersion == ChatInlineJPEGDeepSeek128Version {
+			wire.outputLimit, wire.reportDeepSeek128 = DeepSeekJPEGOutputLimit, true
+		}
 	case modelprofile.KimiK3InlineJPEGProtocol, modelprofile.KimiK3InlineVideoProtocol:
 		provider, endpoint, reasoning, cache = "kimi", modelprofile.EndpointClassKimiPlatformOpenAIV1,
 			"reasoning.kimi-k3-effort.v2", modelprofile.KimiChatReadWriteCacheUsageProfile
@@ -103,7 +121,7 @@ type ChatInlineJPEGChallenge struct {
 
 func NewChatInlineJPEGChallenge(b Binding) (ChatInlineJPEGChallenge, error) {
 	p, err := b.ExecutionProfile()
-	if err != nil || b.ProbeContractID != ChatInlineJPEGProbeID || b.ProbeContractVersion != ChatInlineJPEGProbeVersion {
+	if err != nil || b.ProbeContractID != ChatInlineJPEGProbeID {
 		return ChatInlineJPEGChallenge{}, ErrUnsupported
 	}
 	wire, ok := chatInlineJPEGRequestWire(b, p)
@@ -182,4 +200,85 @@ func (c ChatInlineJPEGChallenge) Observe(contentType string, reader io.Reader) (
 		return adapters.Usage{}, size, fmt.Errorf("Chat vision response lacks valid provider image tokens")
 	}
 	return usage, size, nil
+}
+
+type DeepSeekJPEGObservation struct {
+	Usage             adapters.Usage
+	ResponseBytes     int
+	FinishReason      string
+	ContractErrorCode string
+}
+
+// ObserveDeepSeek128 qualifies only complete image-dependent answers. Verified
+// provider-reported usage is independent evidence, including a failed answer.
+func (c ChatInlineJPEGChallenge) ObserveDeepSeek128(contentType string, reader io.Reader) DeepSeekJPEGObservation {
+	if !c.wire.reportDeepSeek128 {
+		return DeepSeekJPEGObservation{ContractErrorCode: "vision_answer_mismatch"}
+	}
+	body, usage, err := readChatProbeProviderUsage(reader, c.cacheProfile)
+	outcome := DeepSeekJPEGObservation{ResponseBytes: len(body), ContractErrorCode: "usage_total"}
+	if err != nil {
+		return outcome
+	}
+	response, err := parseChatProbeModelAndUsage(contentType, body, c.model, usage, 0, math.MaxInt, c.cacheProfile)
+	if err != nil {
+		return outcome
+	}
+	outcome.Usage = usage
+	choice := response.Choices[0]
+	outcome.FinishReason = safeJPEGFinishReason(choice.Finish)
+	switch {
+	case usage.CompletionTokens == 0 || usage.CompletionTokens > c.wire.outputLimit:
+		outcome.ContractErrorCode = "usage_total"
+	case choice.Finish != "stop":
+		outcome.ContractErrorCode = "finish_reason"
+	case !plainChatProbeAssistantText(response):
+		outcome.ContractErrorCode = "delivery_shape"
+	case !observedChatProbeWithoutThinking(response, usage) || choice.Message.Reasoning != "":
+		outcome.ContractErrorCode = "reasoning_content"
+	default:
+		answer := strings.TrimSpace(choice.Message.Content)
+		if c.answer != "" && answer == c.answer {
+			outcome.ContractErrorCode = ""
+		} else {
+			decoded := formattedJPEGAnswer(answer)
+			switch {
+			case len(decoded) != 6:
+				outcome.ContractErrorCode = "vision_answer_mismatch"
+			case decoded == c.answer:
+				outcome.ContractErrorCode = "vision_answer_format"
+			default:
+				outcome.ContractErrorCode = "vision_answer_wrong_code"
+			}
+		}
+	}
+	return outcome
+}
+
+func safeJPEGFinishReason(reason string) string {
+	switch reason {
+	case "stop", "length", "content_filter", "tool_calls", "insufficient_system_resource":
+		return reason
+	case "":
+		return "missing"
+	default:
+		return "unknown"
+	}
+}
+
+func formattedJPEGAnswer(answer string) string {
+	if len(answer) > 32 {
+		return ""
+	}
+	var digits strings.Builder
+	for _, ch := range answer {
+		switch {
+		case ch >= '1' && ch <= '4':
+			digits.WriteRune(ch)
+		case ch == ' ' || ch == ',' || ch == '\n' || ch == '\t' || ch == '\r':
+		default:
+			return ""
+		}
+	}
+	return digits.String()
 }

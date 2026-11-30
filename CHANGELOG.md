@@ -4,6 +4,12 @@ All product releases follow Semantic Versioning (`MAJOR.MINOR.PATCH`). Deploymen
 artifacts additionally retain an immutable runtime version and exact Git commit;
 those build identities do not replace the product version.
 
+## [1.17.1] - 2026-11-30
+
+- Add a versioned 128-token DeepSeek Flash inline JPEG qualification Probe.
+  Report the provider's verified usage when a response fails qualification.
+  The 24-token contract remains available for historical bindings.
+
 ## [1.17.0] - 2026-11-27
 
 - Add an exact non-streaming Responses tool protocol in M132 and a V2 capability

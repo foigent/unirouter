@@ -1,13 +1,17 @@
 package admin
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -893,6 +897,143 @@ func TestPublishedCapabilityBindingsHaveActualResponseValidator(t *testing.T) {
 				require.NotNil(t, resolveModelCapabilityProbeResponseValidator(snapshot),
 					"%s/%s must reach the actual admin response handler", row.ExecutionProfileID, row.CapabilityID)
 			}
+		})
+	}
+}
+
+func TestDeepSeekJPEGDispatchUsesVersionedLimitAndKeepsOnlyVerifiedUsage(t *testing.T) {
+	wire, err := os.ReadFile("../../capability-bundles/deepseek-flash-inline-jpeg.json")
+	require.NoError(t, err)
+	base, err := publication.DecodeBundleV2(wire)
+	require.NoError(t, err)
+	definition, err := modelprofile.DecodeDefinition(base.Definitions[0])
+	require.NoError(t, err)
+	match := slices.IndexFunc(base.BindingDelta, func(row publication.DefinitionBindingV2) bool {
+		return row.ProbeContractID == modelcapabilityqualification.ChatInlineJPEGProbeID
+	})
+	require.NotEqual(t, -1, match)
+	oldBinding := base.BindingDelta[match]
+	wire, err = os.ReadFile("../../capability-bundles/deepseek-flash-inline-jpeg-128.json")
+	require.NoError(t, err)
+	delta, err := publication.DecodeBundleV2(wire)
+	require.NoError(t, err)
+	require.Len(t, delta.BindingDelta, 1)
+	newBinding := delta.BindingDelta[0]
+	require.Equal(t, definition.Digest(), oldBinding.ProfileDefinitionDigest)
+	require.Equal(t, definition.Digest(), newBinding.ProfileDefinitionDigest)
+	encKey := []byte("0123456789abcdef01234567")
+	secret, err := auth.EncryptKey([]byte("synthetic-only"), encKey)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, version, finish, code string
+		limit, output               int
+		wrong, qualified, observed  bool
+	}{
+		{"historical", "1.0.0", "stop", "", 24, 6, false, true, false},
+		{"new completed", "1.1.0", "stop", "", 128, 6, false, true, true},
+		{"new incorrect", "1.1.0", "stop", "vision_answer_wrong_code", 128, 6, true, false, true},
+		{"new truncated", "1.1.0", "length", "finish_reason", 128, 24, false, false, true},
+		{"new explicit zero", "1.1.0", "content_filter", "usage_total", 128, 0, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := oldBinding
+			if tc.version == modelcapabilityqualification.ChatInlineJPEGDeepSeek128Version {
+				row = newBinding
+			}
+			require.Equal(t, tc.version, row.ProbeContractVersion)
+			binding, err := modelcapabilityqualification.BindDefinition(modelcapabilityqualification.Binding{
+				OperationID: row.OperationID, CapabilityID: row.CapabilityID,
+				ExecutionProfileID: row.ExecutionProfileID, ExecutionProfileVersion: row.ExecutionProfileVersion,
+				ProtocolProfileID: row.ProtocolProfileID, ProtocolProfileVersion: row.ProtocolProfileVersion,
+				ProbeContractID: row.ProbeContractID, ProbeContractVersion: row.ProbeContractVersion,
+				ExpectedProvider: row.ExpectedProvider, ExpectedUpstreamModel: row.ExpectedUpstreamModel, PublicPath: row.PublicPath,
+			}, definition)
+			require.NoError(t, err)
+			sent := 0
+			h := NewHandler(nil, "synthetic-admin", encKey, nil)
+			h.SetModelDeploymentProbeHTTPDoer(canonicalOperationProbeDoerFunc(func(request *http.Request) (*http.Response, error) {
+				sent++
+				require.Equal(t, http.MethodPost, request.Method)
+				require.Equal(t, "https://api.deepseek.com/chat/completions", request.URL.String())
+				require.Nil(t, request.GetBody)
+				var payload struct {
+					Model     string            `json:"model"`
+					Stream    bool              `json:"stream"`
+					MaxTokens int               `json:"max_tokens"`
+					Thinking  map[string]string `json:"thinking"`
+					Messages  []struct {
+						Content []struct {
+							ImageURL *struct{ URL string } `json:"image_url"`
+						} `json:"content"`
+					} `json:"messages"`
+				}
+				require.NoError(t, json.NewDecoder(request.Body).Decode(&payload))
+				require.Equal(t, "deepseek-flash", payload.Model)
+				require.False(t, payload.Stream)
+				require.Equal(t, tc.limit, payload.MaxTokens)
+				require.Equal(t, map[string]string{"type": "disabled"}, payload.Thinking)
+				require.Len(t, payload.Messages, 1)
+				require.Len(t, payload.Messages[0].Content, 2)
+				media := payload.Messages[0].Content[1].ImageURL
+				require.NotNil(t, media)
+				require.True(t, strings.HasPrefix(media.URL, "data:image/jpeg;base64,"))
+				raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(media.URL, "data:image/jpeg;base64,"))
+				require.NoError(t, err)
+				image, err := jpeg.Decode(bytes.NewReader(raw))
+				require.NoError(t, err)
+				require.Equal(t, 144, image.Bounds().Dx())
+				require.Equal(t, 96, image.Bounds().Dy())
+				answer := make([]byte, 6)
+				for i := range answer {
+					r, g, b, _ := image.At(i%3*48+24, i/3*48+24).RGBA()
+					switch {
+					case b > 45000:
+						answer[i] = '3'
+					case r > 45000 && g > 45000:
+						answer[i] = '4'
+					case r > 45000:
+						answer[i] = '1'
+					default:
+						answer[i] = '2'
+					}
+				}
+				if tc.wrong {
+					answer[0] = '1' + (answer[0]-'1'+1)%4
+				}
+				if tc.finish == "length" {
+					answer = answer[:3]
+				}
+				if tc.output == 0 {
+					answer = nil
+				}
+				body := fmt.Sprintf(`{"model":"deepseek-flash","choices":[{"finish_reason":%q,"message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":100,"completion_tokens":%d,"total_tokens":%d,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":100}}`, tc.finish, string(answer), tc.output, 100+tc.output)
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			}))
+			outcome := h.executeModelCapabilityProbe(context.Background(), modelCapabilitySnapshot{
+				Definition: definition, DataBinding: binding, Provider: "deepseek", BaseURL: "https://api.deepseek.com",
+				AdapterType: adapters.TypeOpenAICompatible, AdapterConfig: json.RawMessage(`{"endpoint_path_mode":"base_relative"}`),
+				UpstreamModel: row.ExpectedUpstreamModel, ExpectedProvider: row.ExpectedProvider,
+				ExpectedUpstreamModel: row.ExpectedUpstreamModel, PublicPath: row.PublicPath,
+				OperationID: row.OperationID, CapabilityID: row.CapabilityID,
+				ExecutionProfileID: row.ExecutionProfileID, ExecutionProfileVersion: row.ExecutionProfileVersion,
+				ProtocolProfileID: row.ProtocolProfileID, ProtocolProfileVersion: row.ProtocolProfileVersion,
+				ProbeContractID: row.ProbeContractID, ProbeContractVersion: row.ProbeContractVersion, EncryptedSecret: secret,
+			}, "deepseek-visual-probe-fixture")
+			require.Equal(t, 1, sent)
+			require.True(t, outcome.ProviderSuccess)
+			require.Equal(t, tc.qualified, outcome.ContractSuccess)
+			require.Equal(t, tc.code, outcome.ContractErrorCode)
+			if !tc.observed {
+				require.Nil(t, outcome.ObservedUsage)
+				return
+			}
+			require.Equal(t, tc.finish, outcome.FinishReason)
+			payload, err := json.Marshal(modelCapabilityProbeResponseSummaryFields(outcome, true, outcome.ReasonCode, nil))
+			require.NoError(t, err)
+			require.Contains(t, string(payload), fmt.Sprintf(`"observed_usage":{"prompt_tokens":100,"completion_tokens":%d,"total_tokens":%d,"source":"upstream","authority":"provider_reported"}`, tc.output, 100+tc.output))
+			require.NotContains(t, string(payload), "data:image")
+			require.NotContains(t, string(payload), "synthetic-only")
 		})
 	}
 }
