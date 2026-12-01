@@ -37,6 +37,7 @@ const (
 )
 
 var modelCapabilityProbeDefaultHTTPClient = newSingleSendProbeHTTPClient(modelCapabilityProbeTimeout)
+var modelCapabilityStreamHTTPClient = newSingleSendProbeHTTPClient(0) // the selected request owns all three deadlines
 
 var (
 	errModelCapabilityInvalid     = errors.New("model capability qualification request is invalid")
@@ -57,32 +58,34 @@ type modelCapabilityApprovalRequest struct {
 }
 
 type modelCapabilityProbeResult struct {
-	CapabilityProbeID        int64  `json:"capability_probe_id"`
-	DeploymentID             int64  `json:"deployment_id"`
-	OperationID              string `json:"operation_id"`
-	CapabilityID             string `json:"capability_id"`
-	Success                  bool   `json:"success"`
-	ProviderSuccess          bool   `json:"provider_success"`
-	Current                  bool   `json:"current"`
-	Stale                    bool   `json:"stale"`
-	ReasonCode               string `json:"reason_code"`
-	ProviderReasonCode       string `json:"provider_reason_code"`
-	ContractErrorCode        string `json:"contract_error_code,omitempty"`
-	DiagnosticStage          string `json:"diagnostic_stage,omitempty"`
-	DiagnosticMember         string `json:"diagnostic_member,omitempty"`
-	StatusCode               int    `json:"status_code"`
-	LatencyMS                int64  `json:"latency_ms"`
-	ReportedModel            string `json:"reported_model,omitempty"`
-	FinishReason             string `json:"finish_reason,omitempty"`
-	PromptTokens             int64  `json:"prompt_tokens,omitempty"`
-	CompletionTokens         int64  `json:"completion_tokens,omitempty"`
-	TotalTokens              int64  `json:"total_tokens,omitempty"`
-	CacheReadCounterObserved bool   `json:"cache_read_counter_observed"`
-	CachedTokens             int64  `json:"cached_tokens"`
-	ReasoningObserved        bool   `json:"reasoning_observed,omitempty"`
-	ToolCallObserved         bool   `json:"tool_call_observed,omitempty"`
-	StructuredObserved       bool   `json:"structured_output_observed,omitempty"`
-	EvidenceRef              string `json:"evidence_ref,omitempty"`
+	CapabilityProbeID        int64                                          `json:"capability_probe_id"`
+	DeploymentID             int64                                          `json:"deployment_id"`
+	OperationID              string                                         `json:"operation_id"`
+	CapabilityID             string                                         `json:"capability_id"`
+	Success                  bool                                           `json:"success"`
+	ProviderSuccess          bool                                           `json:"provider_success"`
+	Current                  bool                                           `json:"current"`
+	Stale                    bool                                           `json:"stale"`
+	ReasonCode               string                                         `json:"reason_code"`
+	ProviderReasonCode       string                                         `json:"provider_reason_code"`
+	ContractErrorCode        string                                         `json:"contract_error_code,omitempty"`
+	DiagnosticStage          string                                         `json:"diagnostic_stage,omitempty"`
+	DiagnosticMember         string                                         `json:"diagnostic_member,omitempty"`
+	VisionMatchedCells       *int                                           `json:"vision_matched_cells,omitempty"`
+	VisionWire               *modelcapabilityqualification.JPEGWireEvidence `json:"vision_wire,omitempty"`
+	StatusCode               int                                            `json:"status_code"`
+	LatencyMS                int64                                          `json:"latency_ms"`
+	ReportedModel            string                                         `json:"reported_model,omitempty"`
+	FinishReason             string                                         `json:"finish_reason,omitempty"`
+	PromptTokens             int64                                          `json:"prompt_tokens,omitempty"`
+	CompletionTokens         int64                                          `json:"completion_tokens,omitempty"`
+	TotalTokens              int64                                          `json:"total_tokens,omitempty"`
+	CacheReadCounterObserved bool                                           `json:"cache_read_counter_observed"`
+	CachedTokens             int64                                          `json:"cached_tokens"`
+	ReasoningObserved        bool                                           `json:"reasoning_observed,omitempty"`
+	ToolCallObserved         bool                                           `json:"tool_call_observed,omitempty"`
+	StructuredObserved       bool                                           `json:"structured_output_observed,omitempty"`
+	EvidenceRef              string                                         `json:"evidence_ref,omitempty"`
 
 	ObservedUsage *modelCapabilityObservedUsage `json:"observed_usage,omitempty"`
 }
@@ -129,31 +132,33 @@ type modelCapabilityQualificationView struct {
 }
 
 type modelCapabilityProbeView struct {
-	UpstreamReleaseObservation *upstreamrelease.Observation  `json:"upstream_release_observation"`
-	UpstreamScope              upstreamrelease.Applicability `json:"upstream_scope"`
-	CapabilityProbeID          int64                         `json:"capability_probe_id"`
-	ApprovalID                 int64                         `json:"approval_id"`
-	CredentialBindingID        int64                         `json:"credential_binding_id,omitempty"`
-	Success                    bool                          `json:"success"`
-	ProviderSuccess            bool                          `json:"provider_success"`
-	Current                    bool                          `json:"current"`
-	StatusCode                 int                           `json:"status_code"`
-	LatencyMS                  int64                         `json:"latency_ms"`
-	ReportedModel              string                        `json:"reported_model,omitempty"`
-	ErrorSummary               string                        `json:"error_summary,omitempty"`
-	ContractErrorCode          string                        `json:"contract_error_code,omitempty"`
-	DiagnosticStage            string                        `json:"diagnostic_stage,omitempty"`
-	DiagnosticMember           string                        `json:"diagnostic_member,omitempty"`
-	FinishReason               string                        `json:"finish_reason,omitempty"`
-	PromptTokens               int64                         `json:"prompt_tokens,omitempty"`
-	CompletionTokens           int64                         `json:"completion_tokens,omitempty"`
-	TotalTokens                int64                         `json:"total_tokens,omitempty"`
-	CacheReadCounterObserved   bool                          `json:"cache_read_counter_observed"`
-	CachedTokens               int64                         `json:"cached_tokens"`
-	ReasoningObserved          bool                          `json:"reasoning_observed,omitempty"`
-	ToolCallObserved           bool                          `json:"tool_call_observed,omitempty"`
-	StructuredObserved         bool                          `json:"structured_output_observed,omitempty"`
-	TestedAt                   time.Time                     `json:"tested_at"`
+	UpstreamReleaseObservation *upstreamrelease.Observation                   `json:"upstream_release_observation"`
+	UpstreamScope              upstreamrelease.Applicability                  `json:"upstream_scope"`
+	CapabilityProbeID          int64                                          `json:"capability_probe_id"`
+	ApprovalID                 int64                                          `json:"approval_id"`
+	CredentialBindingID        int64                                          `json:"credential_binding_id,omitempty"`
+	Success                    bool                                           `json:"success"`
+	ProviderSuccess            bool                                           `json:"provider_success"`
+	Current                    bool                                           `json:"current"`
+	StatusCode                 int                                            `json:"status_code"`
+	LatencyMS                  int64                                          `json:"latency_ms"`
+	ReportedModel              string                                         `json:"reported_model,omitempty"`
+	ErrorSummary               string                                         `json:"error_summary,omitempty"`
+	ContractErrorCode          string                                         `json:"contract_error_code,omitempty"`
+	DiagnosticStage            string                                         `json:"diagnostic_stage,omitempty"`
+	DiagnosticMember           string                                         `json:"diagnostic_member,omitempty"`
+	VisionMatchedCells         *int                                           `json:"vision_matched_cells,omitempty"`
+	VisionWire                 *modelcapabilityqualification.JPEGWireEvidence `json:"vision_wire,omitempty"`
+	FinishReason               string                                         `json:"finish_reason,omitempty"`
+	PromptTokens               int64                                          `json:"prompt_tokens,omitempty"`
+	CompletionTokens           int64                                          `json:"completion_tokens,omitempty"`
+	TotalTokens                int64                                          `json:"total_tokens,omitempty"`
+	CacheReadCounterObserved   bool                                           `json:"cache_read_counter_observed"`
+	CachedTokens               int64                                          `json:"cached_tokens"`
+	ReasoningObserved          bool                                           `json:"reasoning_observed,omitempty"`
+	ToolCallObserved           bool                                           `json:"tool_call_observed,omitempty"`
+	StructuredObserved         bool                                           `json:"structured_output_observed,omitempty"`
+	TestedAt                   time.Time                                      `json:"tested_at"`
 
 	ObservedUsage *modelCapabilityObservedUsage `json:"observed_usage,omitempty"`
 }
@@ -225,6 +230,8 @@ type modelCapabilityProbeOutcome struct {
 	ContractErrorCode        string
 	DiagnosticStage          string
 	DiagnosticMember         string
+	VisionMatchedCells       *int
+	VisionWire               *modelcapabilityqualification.JPEGWireEvidence
 	ReportedModel            string
 	FinishReason             string
 	PromptTokens             int64
@@ -698,8 +705,20 @@ func (h *Handler) executeModelCapabilityProbe(ctx context.Context, snapshot mode
 		outcome.ReasonCode = "adapter_unavailable"
 		return outcome
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, modelCapabilityProbeTimeout)
+	boundedStream := boundedCurrentDeepSeekCapabilityStream(snapshot)
+	timeout := modelCapabilityProbeTimeout
+	var timeoutCause error
+	if boundedStream {
+		timeout, timeoutCause = capabilityStreamTotalTimeout, errCapabilityStreamTotalTimeout
+	}
+	totalCtx, cancel := context.WithTimeoutCause(ctx, timeout, timeoutCause)
 	defer cancel()
+	probeCtx := totalCtx
+	var cancelStream context.CancelCauseFunc
+	if boundedStream {
+		probeCtx, cancelStream = context.WithCancelCause(totalCtx)
+		defer cancelStream(nil)
+	}
 	request, err := adapter.BuildRequest(probeCtx, adapters.RequestInput{
 		Endpoint:       adapters.EndpointChatCompletions,
 		DownstreamBody: body,
@@ -713,13 +732,41 @@ func (h *Handler) executeModelCapabilityProbe(ctx context.Context, snapshot mode
 		outcome.ReasonCode = "request_build_failed"
 		return outcome
 	}
+	if snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineJPEGProbeID {
+		providerBody, readErr := io.ReadAll(io.LimitReader(request.Body, (1<<20)+1))
+		_ = request.Body.Close()
+		if readErr != nil || len(providerBody) > 1<<20 || int64(len(providerBody)) != request.ContentLength {
+			outcome.ReasonCode = "probe_jpeg_wire_mismatch"
+			return outcome
+		}
+		evidence, verifyErr := snapshot.imageChallenge.VerifyProviderJPEG(providerBody)
+		if verifyErr != nil {
+			outcome.ReasonCode = "probe_jpeg_wire_mismatch"
+			return outcome
+		}
+		outcome.VisionWire = &evidence
+		// Restore precisely the validated provider body. The existing single
+		// sender removes the transport replay mechanism before dispatch.
+		request.Body = io.NopCloser(bytes.NewReader(providerBody))
+		if request.GetBody != nil {
+			request.GetBody = func() (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(providerBody)), nil
+			}
+		}
+	}
 	started := time.Now()
 	outcome.DispatchState = "started"
 	client := modelCapabilityProbeDefaultHTTPClient
 	if snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineJPEGProbeID {
 		client = singleOperationProbeHTTPClient
 	}
+	stopHeaders := func() {}
+	if boundedStream {
+		client = modelCapabilityStreamHTTPClient
+		stopHeaders = startCapabilityStreamTimer(capabilityStreamHeaderTimeout, cancelStream, errCapabilityStreamHeaderTimeout)
+	}
 	response, err := h.sendModelProbe(request, client)
+	stopHeaders()
 	if response != nil {
 		outcome.DispatchState = "response_received"
 	}
@@ -727,6 +774,11 @@ func (h *Handler) executeModelCapabilityProbe(ctx context.Context, snapshot mode
 		outcome.LatencyMS = time.Since(started).Milliseconds()
 		outcome.ReasonCode = "provider_request_failed"
 		outcome.OutcomeAmbiguous = true
+		if boundedStream {
+			if member := capabilityStreamDeadlineMember(probeCtx); member != "" {
+				outcome.DiagnosticStage, outcome.DiagnosticMember = "transport", member
+			}
+		}
 		return outcome
 	}
 	if response == nil || response.Body == nil {
@@ -740,13 +792,23 @@ func (h *Handler) executeModelCapabilityProbe(ctx context.Context, snapshot mode
 		outcome.StatusCode = 0
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+		if !boundedStream {
+			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+		}
 		outcome.LatencyMS = time.Since(started).Milliseconds()
 		outcome.ReasonCode = "provider_http_error"
 		return outcome
 	}
 	outcome.ProviderSuccess = true
+	if boundedStream {
+		response.Body = capabilityStreamBody{ReadCloser: response.Body, ctx: probeCtx, cancel: cancelStream, idle: capabilityStreamIdleTimeout}
+	}
 	outcome = responseValidator(probeCtx, adapter, response, outcome, started)
+	if boundedStream && outcome.DiagnosticStage == "read" && outcome.DiagnosticMember == "read_error" {
+		if member := capabilityStreamDeadlineMember(probeCtx); member != "" {
+			outcome.DiagnosticMember = member
+		}
+	}
 	outcome.LatencyMS = time.Since(started).Milliseconds()
 	if outcome.ReasonCode == "" {
 		outcome.ContractSuccess = true
@@ -804,9 +866,11 @@ func resolveModelCapabilityProbeResponseValidator(snapshot modelCapabilitySnapsh
 
 	case modelcapabilityqualification.ChatInlineJPEGProbeID:
 		return func(_ context.Context, _ adapters.Adapter, response *http.Response, outcome modelCapabilityProbeOutcome, _ time.Time) modelCapabilityProbeOutcome {
-			if snapshot.ProbeContractVersion == modelcapabilityqualification.ChatInlineJPEGDeepSeek128Version {
+			if snapshot.ProbeContractVersion == modelcapabilityqualification.ChatInlineJPEGDeepSeek128Version ||
+				snapshot.ProbeContractVersion == modelcapabilityqualification.ChatInlineJPEGDeepSeekGridVersion {
 				observation := snapshot.imageChallenge.ObserveDeepSeek128(response.Header.Get("Content-Type"), response.Body)
 				outcome.ResponseBytes = observation.ResponseBytes
+				outcome.VisionMatchedCells = observation.MatchedCells
 				outcome.FinishReason = observation.FinishReason
 				usage := observation.Usage
 				if usage.Authority == metering.UsageAuthorityProviderReported {
@@ -1451,6 +1515,12 @@ func modelCapabilityProbeResponseSummaryFields(outcome modelCapabilityProbeOutco
 	if outcome.ObservedUsage != nil {
 		fields["observed_usage"] = outcome.ObservedUsage
 	}
+	if outcome.VisionWire != nil {
+		fields["vision_wire"] = outcome.VisionWire
+	}
+	if outcome.VisionMatchedCells != nil {
+		fields["vision_matched_cells"] = *outcome.VisionMatchedCells
+	}
 	if outcome.DiagnosticStage != "" && !outcome.ContractSuccess {
 		fields["diagnostic_stage"] = outcome.DiagnosticStage
 	}
@@ -1564,6 +1634,7 @@ UPDATE model_deployment_capabilities
 		CapabilityID: snapshot.CapabilityID, Success: success, ProviderSuccess: outcome.ProviderSuccess,
 		Current: currentProof, Stale: !currentProof, ReasonCode: reasonCode, ProviderReasonCode: outcome.ReasonCode,
 		ContractErrorCode: outcome.ContractErrorCode, DiagnosticStage: outcome.DiagnosticStage, DiagnosticMember: outcome.DiagnosticMember,
+		VisionMatchedCells: outcome.VisionMatchedCells, VisionWire: outcome.VisionWire,
 		StatusCode: outcome.StatusCode, LatencyMS: outcome.LatencyMS, ReportedModel: outcome.ReportedModel,
 		FinishReason: outcome.FinishReason, PromptTokens: outcome.PromptTokens,
 		CompletionTokens: outcome.CompletionTokens, TotalTokens: outcome.TotalTokens,
@@ -2052,15 +2123,17 @@ SELECT probe.capability_probe_id,probe.credential_binding_id,probe.success,
 			view.UpstreamScope = latest.UpstreamScope
 		}
 		var summary struct {
-			FinishReason             string `json:"finish_reason"`
-			ContractErrorCode        string `json:"contract_error_code"`
-			DiagnosticStage          string `json:"diagnostic_stage"`
-			DiagnosticMember         string `json:"diagnostic_member"`
-			ReasoningObserved        bool   `json:"reasoning_observed"`
-			CacheReadCounterObserved bool   `json:"cache_read_counter_observed"`
-			CachedTokens             int64  `json:"cached_tokens"`
-			ToolCallObserved         bool   `json:"tool_call_observed"`
-			StructuredObserved       bool   `json:"structured_output_observed"`
+			FinishReason             string                                         `json:"finish_reason"`
+			ContractErrorCode        string                                         `json:"contract_error_code"`
+			DiagnosticStage          string                                         `json:"diagnostic_stage"`
+			DiagnosticMember         string                                         `json:"diagnostic_member"`
+			VisionMatchedCells       *int                                           `json:"vision_matched_cells,omitempty"`
+			VisionWire               *modelcapabilityqualification.JPEGWireEvidence `json:"vision_wire,omitempty"`
+			ReasoningObserved        bool                                           `json:"reasoning_observed"`
+			CacheReadCounterObserved bool                                           `json:"cache_read_counter_observed"`
+			CachedTokens             int64                                          `json:"cached_tokens"`
+			ToolCallObserved         bool                                           `json:"tool_call_observed"`
+			StructuredObserved       bool                                           `json:"structured_output_observed"`
 			Usage                    struct {
 				PromptTokens     int64 `json:"prompt_tokens"`
 				CompletionTokens int64 `json:"completion_tokens"`
@@ -2075,7 +2148,20 @@ SELECT probe.capability_probe_id,probe.credential_binding_id,probe.success,
 		)
 		latest.FinishReason = summary.FinishReason
 		latest.ObservedUsage = summary.ObservedUsage
+		if summary.VisionWire != nil && summary.VisionWire.DecodedMatch {
+			latest.VisionWire = summary.VisionWire
+		}
+		if n := summary.VisionMatchedCells; n != nil && *n >= 0 && *n <= 6 {
+			latest.VisionMatchedCells = n
+		}
 		latest.ContractErrorCode = diagnostic.Code
+		if latest.VisionWire != nil {
+			switch summary.ContractErrorCode {
+			case "usage_total", "finish_reason", "delivery_shape", "reasoning_content",
+				"vision_answer_mismatch", "vision_answer_format", "vision_answer_wrong_code":
+				latest.ContractErrorCode = summary.ContractErrorCode
+			}
+		}
 		if summary.DiagnosticStage != "" {
 			streamDiagnostic := modelcapabilityqualification.CanonicalizeOpenAIChatFunctionToolsDiagnostic(summary.DiagnosticStage, summary.DiagnosticMember)
 			latest.DiagnosticStage = streamDiagnostic.Stage

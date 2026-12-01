@@ -62,3 +62,59 @@ func TestDeepSeek128JPEGObservationSeparatesFinishAnswerAndUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestDeepSeekClearGridExhaustiveWireAndStrictScores(t *testing.T) {
+	const model, cache = "deepseek-flash", "cache-usage.deepseek-v4.v1"
+	wire := chatInlineJPEGWire{outputField: "max_tokens", outputLimit: 128, thinking: "disabled", reportDeepSeek128: true, visibleGrid: true}
+	repeated := 0
+	for value := range 4096 {
+		var seed [6]byte
+		for cell := range seed {
+			seed[cell] = byte(value >> (2 * cell) & 3)
+		}
+		challenge, err := buildChatInlineJPEGChallenge(model, cache, seed, wire)
+		require.NoError(t, err)
+		evidence, err := challenge.VerifyProviderJPEG(challenge.Body)
+		require.NoError(t, err, "pattern %d", value)
+		require.True(t, evidence.DecodedMatch)
+		if evidence.AdjacentSameColor {
+			repeated++
+		}
+	}
+	require.Equal(t, 3508, repeated)
+	clear, err := buildChatInlineJPEGChallenge(model, cache, [6]byte{}, wire)
+	require.NoError(t, err)
+	wire.visibleGrid = false
+	old, err := buildChatInlineJPEGChallenge(model, cache, [6]byte{}, wire)
+	require.NoError(t, err)
+	_, err = clear.VerifyProviderJPEG(old.Body)
+	require.Error(t, err, "colors alone must not satisfy the clear-grid contract")
+	_, err = old.VerifyProviderJPEG(old.Body)
+	require.NoError(t, err, "unchanged historic wire still verifies as historic")
+	swapped, err := buildChatInlineJPEGChallenge(model, cache, [6]byte{1, 1, 1, 1, 1, 1}, wire)
+	require.NoError(t, err)
+	_, err = old.VerifyProviderJPEG(swapped.Body)
+	require.Error(t, err, "the requested image must match its in-memory answer")
+	for _, tc := range []struct {
+		answer, code string
+		count        int
+	}{
+		{"111111", "", 6},
+		{"111112", "vision_answer_wrong_code", 5},
+		{"222222", "vision_answer_wrong_code", 0},
+		{"111,111", "vision_answer_format", 6},
+		{"11111", "vision_answer_mismatch", -1},
+		{"the answer is 111111", "vision_answer_mismatch", -1},
+	} {
+		response := fmt.Sprintf(`{"model":"deepseek-flash","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":100,"completion_tokens":4,"total_tokens":104,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":100}}`, tc.answer)
+		outcome := clear.ObserveDeepSeek128("application/json", strings.NewReader(response))
+		require.Equal(t, tc.code, outcome.ContractErrorCode)
+		count := outcome.MatchedCells
+		if tc.count < 0 {
+			require.Nil(t, count)
+		} else {
+			require.NotNil(t, count)
+			require.Equal(t, tc.count, *count)
+		}
+	}
+}

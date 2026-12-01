@@ -1,6 +1,16 @@
 import { registerMessages } from './registry';
 
 export const capabilityMessages = {
+  "供应商报告用量 · 输入 {input} · 输出 {output} · 合计 {total} Token": "Provider-reported tokens · {input} input · {output} output · {total} total",
+  "读图答案内容匹配，格式未满足探测要求。": "The image answer matched, but its format did not meet the probe requirements.",
+  "读图回答中的六个数字与本次测试图的答案不符。": "The six digits in the response did not match the expected answer for this image.",
+  "读图回答未通过本次答案校验。": "The image response did not pass this probe's answer check.",
+  "读图匹配 {matched}/6 格": "Image cells matched: {matched}/6",
+  "等待供应商响应头超时。": "Timed out waiting for provider response headers.",
+  "等待下一段流式数据超时。": "Timed out waiting for more stream data.",
+  "流式探测超过总时限。": "The streaming probe exceeded its overall time limit.",
+  "调用方取消了探测。": "The caller canceled the probe.",
+  "探测超过了调用方设定的时限。": "The probe exceeded the caller's deadline.",
   "已批准当前环境使用；approval_id={id}。这不是 released 或 SLA 证明。": "Approved in this environment; approval_id={id}. This does not establish release status or SLA compliance.",
   "当前配置未提供可运行的探测（{reason}）。": "No probe is available for this configuration ({reason}).",
   "（响应模型身份与绑定不一致）": "(response model does not match the binding)",

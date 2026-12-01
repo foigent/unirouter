@@ -20,12 +20,13 @@ import (
 )
 
 const (
-	ChatInlineJPEGProbeID            = "unirouter.capability-probe.chat-inline-jpeg.v1"
-	ChatInlineJPEGProbeVersion       = "1.0.0"
-	ChatInlineJPEGDeepSeek128Version = "1.1.0"
-	DeepSeekJPEGOutputLimit          = 128
-	chatInlineJPEGProbeOutputLimit   = 24
-	InlineJPEGChallengeQuestion      = "This image contains a 2-row by 3-column grid of colored blocks. Reading top row left to right then bottom row left to right, give exactly six digits and nothing else. Red=1, green=2, blue=3, yellow=4."
+	ChatInlineJPEGProbeID             = "unirouter.capability-probe.chat-inline-jpeg.v1"
+	ChatInlineJPEGProbeVersion        = "1.0.0"
+	ChatInlineJPEGDeepSeek128Version  = "1.1.0"
+	ChatInlineJPEGDeepSeekGridVersion = "1.2.0"
+	DeepSeekJPEGOutputLimit           = 128
+	chatInlineJPEGProbeOutputLimit    = 24
+	InlineJPEGChallengeQuestion       = "This image contains a 2-row by 3-column grid of colored blocks. Reading top row left to right then bottom row left to right, give exactly six digits and nothing else. Red=1, green=2, blue=3, yellow=4."
 )
 
 type chatInlineJPEGWire struct {
@@ -36,6 +37,7 @@ type chatInlineJPEGWire struct {
 	requireReportedImageTokens bool
 	disableQwenThinking        bool
 	reportDeepSeek128          bool
+	visibleGrid                bool
 }
 
 func chatInlineJPEGComposition(b Binding, p modelprofile.Profile) bool {
@@ -50,13 +52,14 @@ func chatInlineJPEGRequestWire(b Binding, p modelprofile.Profile) (chatInlineJPE
 	}
 	// The new contract is scoped to the same exact published DeepSeek Flash
 	// Definition. Historical and other providers still select 1.0.0.
-	if b.ProbeContractVersion == ChatInlineJPEGDeepSeek128Version &&
+	deepSeekVersion := b.ProbeContractVersion == ChatInlineJPEGDeepSeek128Version || b.ProbeContractVersion == ChatInlineJPEGDeepSeekGridVersion
+	if deepSeekVersion &&
 		(b.OperationID != modelprofile.OperationOpenAIChat || b.ExpectedProvider != "deepseek" ||
 			b.ExpectedUpstreamModel != "deepseek-flash" || p.ID != "deepseek.v4.1-flash.api" ||
 			p.Version != "1.2.0" || p.ProtocolProfile != modelprofile.DeepSeekInlineJPEGProtocol) {
 		return chatInlineJPEGWire{}, false
 	}
-	if b.ProbeContractVersion != ChatInlineJPEGProbeVersion && b.ProbeContractVersion != ChatInlineJPEGDeepSeek128Version {
+	if b.ProbeContractVersion != ChatInlineJPEGProbeVersion && !deepSeekVersion {
 		return chatInlineJPEGWire{}, false
 	}
 	var provider, endpoint, reasoning, cache string
@@ -66,7 +69,8 @@ func chatInlineJPEGRequestWire(b Binding, p modelprofile.Profile) (chatInlineJPE
 		provider, endpoint, reasoning, cache = "deepseek", modelprofile.EndpointClassDeepSeekOfficialOpenAI,
 			"reasoning.deepseek-v4-flash-thinking-toggle.v5", "cache-usage.deepseek-v4.v1"
 		wire = chatInlineJPEGWire{outputField: "max_tokens", outputLimit: chatInlineJPEGProbeOutputLimit, thinking: "disabled"}
-		if b.ProbeContractVersion == ChatInlineJPEGDeepSeek128Version {
+		if deepSeekVersion {
+			wire.visibleGrid = b.ProbeContractVersion == ChatInlineJPEGDeepSeekGridVersion
 			wire.outputLimit, wire.reportDeepSeek128 = DeepSeekJPEGOutputLimit, true
 		}
 	case modelprofile.KimiK3InlineJPEGProtocol, modelprofile.KimiK3InlineVideoProtocol:
@@ -119,6 +123,85 @@ type ChatInlineJPEGChallenge struct {
 	wire         chatInlineJPEGWire
 }
 
+// JPEGWireEvidence describes geometry and a successful in-memory comparison of
+// the exact server-generated provider image. It contains no digest or answer.
+type JPEGWireEvidence struct {
+	DecodedMatch      bool `json:"decoded_match"`
+	AdjacentSameColor bool `json:"adjacent_same_color"`
+}
+
+func (c ChatInlineJPEGChallenge) VerifyProviderJPEG(wire []byte) (JPEGWireEvidence, error) {
+	var request struct {
+		Messages []struct {
+			Content []struct {
+				Type  string `json:"type"`
+				Text  string `json:"text"`
+				Image struct {
+					URL string `json:"url"`
+				} `json:"image_url"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	invalid := fmt.Errorf("vision_wire_mismatch")
+	if json.Unmarshal(wire, &request) != nil || len(request.Messages) != 1 {
+		return JPEGWireEvidence{}, invalid
+	}
+	content := request.Messages[0].Content
+	if len(content) != 2 || content[0].Type != "text" || content[0].Text != InlineJPEGChallengeQuestion || content[1].Type != "image_url" {
+		return JPEGWireEvidence{}, invalid
+	}
+	encoded, ok := strings.CutPrefix(content[1].Image.URL, "data:image/jpeg;base64,")
+	if !ok || len(encoded) > 32<<10 {
+		return JPEGWireEvidence{}, invalid
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return JPEGWireEvidence{}, invalid
+	}
+	const rows, cols, size = 2, 3, 48
+	config, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || config.Width != cols*size || config.Height != rows*size {
+		return JPEGWireEvidence{}, invalid
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil || len(c.answer) != rows*cols {
+		return JPEGWireEvidence{}, invalid
+	}
+	var evidence JPEGWireEvidence
+	for n := range rows * cols {
+		column, row := n%cols, n/cols
+		r, g, b, _ := img.At(column*size+size/2, row*size+size/2).RGBA()
+		var colorCode byte
+		switch {
+		case r > 0xb000 && g < 0x3000 && b < 0x3000:
+			colorCode = '1'
+		case g > 0xb000 && r < 0x3000 && b < 0x3000:
+			colorCode = '2'
+		case b > 0xb000 && r < 0x3000 && g < 0x3000:
+			colorCode = '3'
+		case r > 0xb000 && g > 0xb000 && b < 0x3000:
+			colorCode = '4'
+		}
+		if colorCode != c.answer[n] {
+			return JPEGWireEvidence{}, invalid
+		}
+		evidence.AdjacentSameColor = evidence.AdjacentSameColor ||
+			(column > 0 && colorCode == c.answer[n-1]) || (row > 0 && colorCode == c.answer[n-cols])
+	}
+	if c.wire.visibleGrid {
+		// Check each internal boundary segment away from intersections.
+		for _, point := range []image.Point{{X: 48, Y: 24}, {X: 96, Y: 24}, {X: 48, Y: 72}, {X: 96, Y: 72},
+			{X: 24, Y: 48}, {X: 72, Y: 48}, {X: 120, Y: 48}} {
+			r, g, b, _ := img.At(point.X, point.Y).RGBA()
+			if r < 0x6200 || r > 0x9e00 || g < 0x6200 || g > 0x9e00 || b < 0x6200 || b > 0x9e00 {
+				return JPEGWireEvidence{}, invalid
+			}
+		}
+	}
+	evidence.DecodedMatch = true
+	return evidence, nil
+}
+
 func NewChatInlineJPEGChallenge(b Binding) (ChatInlineJPEGChallenge, error) {
 	p, err := b.ExecutionProfile()
 	if err != nil || b.ProbeContractID != ChatInlineJPEGProbeID {
@@ -136,7 +219,7 @@ func NewChatInlineJPEGChallenge(b Binding) (ChatInlineJPEGChallenge, error) {
 }
 
 func buildChatInlineJPEGChallenge(model, cacheProfile string, seed [6]byte, wire chatInlineJPEGWire) (ChatInlineJPEGChallenge, error) {
-	media, answer, err := renderInlineJPEGChallenge(seed)
+	media, answer, err := renderInlineJPEGChallenge(seed, wire.visibleGrid)
 	if err != nil {
 		return ChatInlineJPEGChallenge{}, err
 	}
@@ -165,10 +248,10 @@ func RandomInlineJPEGChallenge() (image, answer string, err error) {
 	if _, err := rand.Read(seed[:]); err != nil {
 		return "", "", err
 	}
-	return renderInlineJPEGChallenge(seed)
+	return renderInlineJPEGChallenge(seed, false)
 }
 
-func renderInlineJPEGChallenge(seed [6]byte) (string, string, error) {
+func renderInlineJPEGChallenge(seed [6]byte, visibleGrid bool) (string, string, error) {
 	const blockSize = 48
 	palette := [...]color.RGBA{{R: 255, A: 255}, {G: 200, A: 255}, {B: 255, A: 255}, {R: 255, G: 230, A: 255}}
 	picture := image.NewRGBA(image.Rect(0, 0, blockSize*3, blockSize*2))
@@ -178,6 +261,14 @@ func renderInlineJPEGChallenge(seed [6]byte) (string, string, error) {
 		answer[index] = '1' + choice
 		x, y := index%3*blockSize, index/3*blockSize
 		draw.Draw(picture, image.Rect(x, y, x+blockSize, y+blockSize), image.NewUniform(palette[choice]), image.Point{}, draw.Src)
+	}
+	if visibleGrid {
+		const halfWidth = 4
+		separator := image.NewUniform(color.Gray{Y: 128})
+		for x := blockSize; x < picture.Rect.Dx(); x += blockSize {
+			draw.Draw(picture, image.Rect(x-halfWidth, 0, x+halfWidth, picture.Rect.Dy()), separator, image.Point{}, draw.Src)
+		}
+		draw.Draw(picture, image.Rect(0, blockSize-halfWidth, picture.Rect.Dx(), blockSize+halfWidth), separator, image.Point{}, draw.Src)
 	}
 	var encoded bytes.Buffer
 	if err := jpeg.Encode(&encoded, picture, nil); err != nil {
@@ -207,6 +298,7 @@ type DeepSeekJPEGObservation struct {
 	ResponseBytes     int
 	FinishReason      string
 	ContractErrorCode string
+	MatchedCells      *int
 }
 
 // ObserveDeepSeek128 qualifies only complete image-dependent answers. Verified
@@ -238,6 +330,15 @@ func (c ChatInlineJPEGChallenge) ObserveDeepSeek128(contentType string, reader i
 		outcome.ContractErrorCode = "reasoning_content"
 	default:
 		answer := strings.TrimSpace(choice.Message.Content)
+		if decoded := formattedJPEGAnswer(answer); len(decoded) == 6 && len(c.answer) == 6 {
+			count := 0
+			for i := range decoded {
+				if decoded[i] == c.answer[i] {
+					count++
+				}
+			}
+			outcome.MatchedCells = &count
+		}
 		if c.answer != "" && answer == c.answer {
 			outcome.ContractErrorCode = ""
 		} else {

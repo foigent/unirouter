@@ -331,6 +331,14 @@ export type CanonicalOperationProbeResult = {
   evidence_ref?: string;
 };
 
+type CapabilityProbeObservedUsage = {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  source: 'upstream';
+  authority: 'provider_reported';
+};
+
 export type CanonicalCapabilityProbeView = {
   upstream_release_observation?: UpstreamReleaseObservation | null;
   upstream_scope?: UpstreamScope;
@@ -348,6 +356,8 @@ export type CanonicalCapabilityProbeView = {
   contract_error_code?: string;
   diagnostic_stage?: string;
   diagnostic_member?: string;
+  vision_matched_cells?: number;
+  observed_usage?: CapabilityProbeObservedUsage;
   finish_reason?: string;
   prompt_tokens?: number;
   completion_tokens?: number;
@@ -400,6 +410,8 @@ export type CanonicalCapabilityProbeResult = {
   contract_error_code?: string;
   diagnostic_stage?: string;
   diagnostic_member?: string;
+  vision_matched_cells?: number;
+  observed_usage?: CapabilityProbeObservedUsage;
   status_code: number;
   latency_ms: number;
   reported_model?: string;
