@@ -14,7 +14,7 @@ import {
 import { useAuthStore } from '../../store/auth';
 import { LatencyText, StatusTag, Surface } from '../../ui';
 import { formatDateTime } from '../../utils/formatDate';
-import { upstreamScopeLabel, endpointError, endpointFailureText, nativeToolContinuationProbe, plannedProviderRequestCount, providerRequestLimitLabel, type EndpointFailure } from './presentation';
+import { capabilityProbeDiagnostic, upstreamScopeLabel, endpointError, endpointFailureText, nativeToolContinuationProbe, plannedProviderRequestCount, providerRequestLimitLabel, type EndpointFailure } from './presentation';
 
 const { Text } = Typography;
 
@@ -36,6 +36,20 @@ function probeFailureDetail(stage?: string, member?: string): string {
   if (stage === 'sse' && member === 'unsupported_field') return t("（SSE 包含未支持字段）");
   return member && streamDiagnosticStages.has(stage) && streamDiagnosticMembers.has(member)
     ? t('（阶段：{stage}；原因：{member}）', { stage, member }) : '';
+}
+
+function probeDeadlineDiagnostic(stage?: string, member?: string): string | undefined {
+  if (stage === 'transport' && member === 'response_headers_timeout') return t('等待供应商响应头超时。');
+  if (stage === 'read' && member === 'idle_timeout') return t('等待下一段流式数据超时。');
+  if (stage !== 'transport' && stage !== 'read') return;
+  if (member === 'total_timeout') return t('流式探测超过总时限。');
+  if (member === 'caller_canceled') return t('调用方取消了探测。');
+  if (member === 'caller_deadline') return t('探测超过了调用方设定的时限。');
+}
+
+function visionMatchLabel(matched?: number): string {
+  if (typeof matched !== 'number' || !Number.isInteger(matched) || matched < 0 || matched > 6) return '';
+  return t('读图匹配 {matched}/6 格', { matched });
 }
 
 export type QualifiedCapabilityID = 'streaming' | 'reasoning' | 'reasoning_effort' | 'reasoning_budget' |
@@ -289,6 +303,9 @@ export default function ModelCapabilityQualificationPanel(props: Props) {
     confirmationRef.current = null;
   }, []);
 
+  const observedUsage = qualification?.latest_probe?.observed_usage;
+  const visionMatch = capabilityID === 'vision' ? visionMatchLabel(qualification?.latest_probe?.vision_matched_cells) : '';
+  const latestDeadline = probeDeadlineDiagnostic(qualification?.latest_probe?.diagnostic_stage, qualification?.latest_probe?.diagnostic_member);
   const probeContract = `${qualification?.probe_contract_id ?? ''}@${qualification?.probe_contract_version ?? ''}`;
   const probeRequestLimit = providerRequestLimitLabel(plannedProviderRequestCount(qualification?.planned_provider_requests));
   const probeAction = t('运行{capability}探测（{limit}）', {
@@ -306,13 +323,18 @@ export default function ModelCapabilityQualificationPanel(props: Props) {
         { credential_binding_id: binding.id, ...upstreamObservationConfirmation(selected.deployment) },
       );
       if (identityRef.current !== target.identity) return;
+      const resultMatch = target.capabilityID === 'vision' ? visionMatchLabel(result.vision_matched_cells) : '';
+      const withVisionMatch = (message: string) => resultMatch ? `${message} · ${resultMatch}` : message;
       if (result.success && result.current) {
-        Toast.success(t('{capability}探测通过；请审阅证据后再批准进入路由池', { capability: translateLabel(presentation.shortName) }));
+        Toast.success(withVisionMatch(t('{capability}探测通过；请审阅证据后再批准进入路由池', { capability: translateLabel(presentation.shortName) })));
       } else if (result.provider_success && result.stale) {
-        Toast.warning(t('供应商{capability}响应成功，但配置已漂移；证据仅保留为历史记录', { capability: translateLabel(presentation.shortName) }));
+        Toast.warning(withVisionMatch(t('供应商{capability}响应成功，但配置已漂移；证据仅保留为历史记录', { capability: translateLabel(presentation.shortName) })));
       } else {
-        const diagnostic = probeFailureDetail(result.diagnostic_stage, result.diagnostic_member);
-        Toast.error(t('{capability}探测未通过：{reason}{diagnostic}', { capability: translateLabel(presentation.shortName), reason: result.contract_error_code || result.reason_code || result.provider_reason_code, diagnostic }));
+        const deadline = probeDeadlineDiagnostic(result.diagnostic_stage, result.diagnostic_member);
+        const diagnostic = deadline ? '' : probeFailureDetail(result.diagnostic_stage, result.diagnostic_member);
+        const reason = deadline ?? capabilityProbeDiagnostic(result.contract_error_code) ??
+          (result.contract_error_code || result.reason_code || result.provider_reason_code);
+        Toast.error(withVisionMatch(t('{capability}探测未通过：{reason}{diagnostic}', { capability: translateLabel(presentation.shortName), reason, diagnostic })));
       }
       await load();
     } catch (probeError) {
@@ -424,19 +446,24 @@ export default function ModelCapabilityQualificationPanel(props: Props) {
             </StatusTag>
             {qualification.latest_probe.latency_ms > 0 && <LatencyText value={qualification.latest_probe.latency_ms} />}
             <Text type="tertiary">HTTP {qualification.latest_probe.status_code || '-'} · {formatDateTime(qualification.latest_probe.tested_at)}</Text>
+            {visionMatch && <Text>{visionMatch}</Text>}
             {qualification.latest_probe.finish_reason && <Text>finish: {qualification.latest_probe.finish_reason}</Text>}
             {qualification.latest_probe.reasoning_observed && <Text>reasoning evidence: observed</Text>}
             {qualification.latest_probe.tool_call_observed && <Text>tool call evidence: observed</Text>}
             {qualification.latest_probe.structured_output_observed && <Text>structured output evidence: observed</Text>}
-            {qualification.latest_probe.total_tokens !== undefined && <Text>usage: {qualification.latest_probe.prompt_tokens || 0} + {qualification.latest_probe.completion_tokens || 0} = {qualification.latest_probe.total_tokens}</Text>}
+            {observedUsage?.source === 'upstream' && observedUsage.authority === 'provider_reported'
+              ? <Text>{t("供应商报告用量 · 输入 {input} · 输出 {output} · 合计 {total} Token", {
+                input: observedUsage.prompt_tokens, output: observedUsage.completion_tokens, total: observedUsage.total_tokens,
+              })}</Text>
+              : qualification.latest_probe.total_tokens !== undefined && <Text>usage: {qualification.latest_probe.prompt_tokens || 0} + {qualification.latest_probe.completion_tokens || 0} = {qualification.latest_probe.total_tokens}</Text>}
             {qualification.latest_probe.cache_read_counter_observed === true && qualification.latest_probe.cached_tokens !== undefined
               ? <Text>cache read usage: {qualification.latest_probe.cached_tokens} tokens</Text>
               : (capabilityID === 'cache_read_usage' || capabilityID === 'prompt_cache') && <Text>cache read usage: not_reported</Text>}
           </Space>
           {qualification.latest_probe.error_summary && <Text type="danger">{qualification.latest_probe.error_summary}</Text>}
-          {qualification.latest_probe.contract_error_code && <Text type="danger">
-
-            {t("合同校验：")}{qualification.latest_probe.contract_error_code}
+          {latestDeadline ? <Text type="danger">{latestDeadline}</Text> : qualification.latest_probe.contract_error_code && <Text type="danger">
+            {capabilityProbeDiagnostic(qualification.latest_probe.contract_error_code) ??
+              `${t("合同校验：")}${qualification.latest_probe.contract_error_code}`}
             {probeFailureDetail(qualification.latest_probe.diagnostic_stage, qualification.latest_probe.diagnostic_member)}
           </Text>}
         </div> : <Text type="tertiary">{translateLabel(presentation.emptyEvidence)}</Text>}

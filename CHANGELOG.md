@@ -4,6 +4,13 @@ All product releases follow Semantic Versioning (`MAJOR.MINOR.PATCH`). Deploymen
 artifacts additionally retain an immutable runtime version and exact Git commit;
 those build identities do not replace the product version.
 
+## [1.17.2] - 2026-12-01
+
+- Add a versioned 128-token DeepSeek Flash JPEG Probe with visible cell borders
+  and bounded image and answer verification metadata.
+- Bound the current DeepSeek Flash streaming management Probe separately for
+  response headers, stalled reads and total wall time.
+
 ## [1.17.1] - 2026-11-30
 
 - Add a versioned 128-token DeepSeek Flash inline JPEG qualification Probe.

@@ -25,6 +25,7 @@ var dataProbeImplementations = map[string]func(Binding, modelprofile.Profile) bo
 	},
 	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGProbeVersion:                               chatInlineJPEGComposition,
 	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGDeepSeek128Version:                         chatInlineJPEGComposition,
+	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGDeepSeekGridVersion:                        chatInlineJPEGComposition,
 	PlainChatReasoningProbeID + "@" + PlainChatReasoningProbeVersion:                       plainChatReasoningComposition,
 	DeepSeekProviderCompletionProbeContractID + "@1.0.0":                                   validExistingFamilyStreamComposition,
 	DeepSeekProviderCompletionProbeContractID + "@" + DeepSeekMeaningfulStreamProbeVersion: validExistingFamilyStreamComposition,

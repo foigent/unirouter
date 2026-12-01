@@ -110,3 +110,10 @@ export function upstreamScopeLabel(state?: string): string {
   default:return t('声明范围未知');
  }
 }
+
+export function capabilityProbeDiagnostic(code?: string) {
+  if (code === 'vision_answer_format') return t("读图答案内容匹配，格式未满足探测要求。");
+  if (code === 'vision_answer_wrong_code') return t("读图回答中的六个数字与本次测试图的答案不符。");
+  if (code === 'vision_answer_mismatch') return t("读图回答未通过本次答案校验。");
+  return undefined;
+}

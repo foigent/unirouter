@@ -336,6 +336,7 @@ describe('ModelCapabilityQualificationPanel', () => {
   it.each([
     ['model_identity', 'mismatch', '响应模型身份与绑定不一致'],
     ['sse', 'unsupported_field', 'SSE 包含未支持字段'],
+    ['read', 'read_error', '阶段：read；原因：read_error'],
   ] as const)('shows the safe %s/%s diagnostic in POST and GET', async (stage, member, label) => {
     let confirmationConfig: any;
     vi.spyOn(Modal, 'confirm').mockImplementation((config: any) => {
@@ -362,6 +363,102 @@ describe('ModelCapabilityQualificationPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /运行流式能力探测/u }));
     await act(async () => { await confirmationConfig.onOk(); });
     await waitFor(() => expect(toast).toHaveBeenCalledWith(`流式能力探测未通过：stream（${label}）`));
+    toast.mockRestore();
+  });
+
+  it.each([
+    ['transport', 'response_headers_timeout', '等待供应商响应头超时。', 'Timed out waiting for provider response headers.'],
+    ['read', 'idle_timeout', '等待下一段流式数据超时。', 'Timed out waiting for more stream data.'],
+    ...(['transport', 'read'] as const).flatMap(stage => [
+      [stage, 'total_timeout', '流式探测超过总时限。', 'The streaming probe exceeded its overall time limit.'] as const,
+      [stage, 'caller_canceled', '调用方取消了探测。', 'The caller canceled the probe.'] as const,
+      [stage, 'caller_deadline', '探测超过了调用方设定的时限。', "The probe exceeded the caller's deadline."] as const,
+    ]),
+  ] as const)('explains %s/%s immediately and in persisted evidence', async (stage, member, chinese, english) => {
+    const confirm = vi.spyOn(Modal, 'confirm').mockReturnValue({ destroy: vi.fn(), update: vi.fn() } as any);
+    const toast = vi.spyOn(Toast, 'error').mockImplementation(() => '' as never);
+    const failure = {
+      capability_probe_id: 509, success: false, provider_success: stage === 'read', current: true,
+      status_code: stage === 'read' ? 200 : 0, latency_ms: 15000,
+      diagnostic_stage: stage, diagnostic_member: member,
+      ...(stage === 'read' && { contract_error_code: 'read_or_limit' }),
+    };
+    mocks.getQualification.mockResolvedValue({
+      ...baseQualification, state: 'probe_failed', qualification_state: 'probe_failed',
+      latest_probe: { ...failure, tested_at: '2026-12-01T00:00:00Z' },
+    });
+    mocks.probeCapability.mockResolvedValue(failure);
+    render(<ModelCapabilityQualificationPanel selected={selected} operation={operation}
+      canManage canApprove gatewayLicensed gatewayRestriction="" />);
+    expect(await screen.findByText(chinese)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /运行流式能力探测/u }));
+    const confirmation = render(<button type="button" onClick={confirm.mock.lastCall![0].onOk}>Confirm fixture probe</button>);
+    await act(async () => { fireEvent.click(confirmation.getByRole('button', { name: 'Confirm fixture probe' })); });
+    confirmation.unmount();
+    expect(toast).toHaveBeenLastCalledWith(`流式能力探测未通过：${chinese}`);
+    act(() => setLocale('en-US'));
+    expect(await screen.findByText(english)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(member))).not.toBeInTheDocument();
+    confirm.mockRestore();
+    toast.mockRestore();
+  });
+
+  it.each([
+    ['vision_answer_format', '读图答案内容匹配，格式未满足探测要求。', 'The image answer matched, but its format did not meet the probe requirements.', 6],
+    ['vision_answer_wrong_code', '读图回答中的六个数字与本次测试图的答案不符。', 'The six digits in the response did not match the expected answer for this image.', 0],
+    ['vision_answer_mismatch', '读图回答未通过本次答案校验。', "The image response did not pass this probe's answer check.", undefined],
+  ] as const)('explains %s on submit and in reopened evidence', async (code, chinese, english, matched) => {
+    const confirm = vi.spyOn(Modal, 'confirm').mockReturnValue({ destroy: vi.fn(), update: vi.fn() } as any);
+    const toast = vi.spyOn(Toast, 'error').mockImplementation(() => '' as never);
+    const qualification = { ...baseQualification, capability_id: 'vision', planned_provider_requests: 1 };
+    const probe = {
+      capability_probe_id: 509, success: false, provider_success: true, current: true,
+      status_code: 200, latency_ms: 120, contract_error_code: code, reason_code: 'provider_vision_contract_invalid',
+      ...(matched !== undefined && { vision_matched_cells: matched }),
+      ...(code === 'vision_answer_format' && { observed_usage: {
+        prompt_tokens: 21, completion_tokens: 0, total_tokens: 21, source: 'upstream', authority: 'provider_reported',
+      } }),
+      content: 'fixture-raw-answer-must-remain-hidden',
+    };
+    mocks.getQualification.mockResolvedValueOnce(qualification).mockResolvedValue({
+      ...qualification, state: 'probe_failed', qualification_state: 'probe_failed',
+      latest_probe: { ...probe, tested_at: '2026-11-30T00:00:00Z' },
+    });
+    mocks.probeCapability.mockResolvedValue(probe);
+    const panel = <ModelCapabilityQualificationPanel selected={selected} operation={operation}
+      canManage canApprove gatewayLicensed gatewayRestriction="" capabilityID="vision" />;
+    const mounted = render(panel);
+    fireEvent.click(await screen.findByRole('button', { name: /运行.*探测/ }));
+    const confirmation = render(<button type="button" onClick={confirm.mock.lastCall![0].onOk}>Confirm fixture probe</button>);
+    await act(async () => { fireEvent.click(confirmation.getByRole('button', { name: 'Confirm fixture probe' })); });
+    confirmation.unmount();
+    expect(toast.mock.lastCall?.[0]).toContain(chinese);
+    expect(await screen.findByText(chinese)).toBeInTheDocument();
+    if (matched === undefined) {
+      expect(toast.mock.lastCall?.[0]).not.toContain('读图匹配');
+      expect(screen.queryByText(/读图匹配/)).not.toBeInTheDocument();
+    } else {
+      const label = `读图匹配 ${matched}/6 格`;
+      expect(toast.mock.lastCall?.[0]).toContain(label);
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    mounted.unmount();
+    setLocale('en-US');
+    render(panel);
+    expect(await screen.findByText(english)).toBeInTheDocument();
+    if (matched === undefined) {
+      expect(screen.queryByText(/Image cells matched/)).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText(`Image cells matched: ${matched}/6`)).toBeInTheDocument();
+    }
+    if (code === 'vision_answer_format') {
+      expect(screen.getByText('Provider-reported tokens · 21 input · 0 output · 21 total')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(/Provider-reported tokens/)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText(/fixture-raw-answer/)).not.toBeInTheDocument();
+    expect(mocks.probeCapability).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
     toast.mockRestore();
   });
 

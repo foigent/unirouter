@@ -83,7 +83,10 @@ func CanonicalizeOpenAIChatFunctionToolsDiagnostic(stage, member string) OpenAIC
 		"model_identity/mismatch", "envelope/invalid_shape", "usage/invalid_usage",
 		"frame_shape/invalid_shape", "stream_state/invalid_transition",
 		"terminal/invalid_state", "terminal/missing_done", "read/read_error",
-		"read/response_too_large":
+		"read/response_too_large", "read/idle_timeout", "read/total_timeout",
+		"read/caller_canceled", "read/caller_deadline",
+		"transport/response_headers_timeout", "transport/total_timeout",
+		"transport/caller_canceled", "transport/caller_deadline":
 		return OpenAIChatFunctionToolsDiagnostic{Stage: stage, Member: member}
 	}
 	return OpenAIChatFunctionToolsDiagnostic{}
