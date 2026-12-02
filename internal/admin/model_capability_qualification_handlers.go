@@ -1163,7 +1163,9 @@ func buildModelCapabilityProbeRequestBody(snapshot modelCapabilitySnapshot) ([]b
 		return nativeToolProbeRequest(p, snapshot.UpstreamModel)
 	}
 	if snapshot.Definition.Digest() != "" {
-		if snapshot.ProbeContractID == modelcapabilityqualification.PlainChatReasoningProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineJPEGProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineWAVProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineTextFileProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineVideoProbeID {
+		proDefaultEffort := snapshot.ProbeContractID == modelcapabilityqualification.DeepSeekStreamFunctionToolsProbeContractID &&
+			snapshot.ProbeContractVersion == modelcapabilityqualification.DeepSeekProDefaultEffortProbeVersion
+		if proDefaultEffort || snapshot.ProbeContractID == modelcapabilityqualification.PlainChatReasoningProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineJPEGProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineWAVProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineTextFileProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineVideoProbeID {
 			profile := snapshot.Definition.Profile()
 			pathMode, err := adapters.EffectiveEndpointPathMode(snapshot.AdapterType, snapshot.AdapterConfig)
 			if err != nil || modelprofile.ValidateProductBinding(profile, modelprofile.ProductBinding{
@@ -1172,6 +1174,9 @@ func buildModelCapabilityProbeRequestBody(snapshot modelCapabilitySnapshot) ([]b
 				ProtocolProfileVersion: snapshot.ProtocolProfileVersion, UpstreamModel: snapshot.UpstreamModel,
 			}) != nil {
 				return nil, errModelCapabilityUnsupported
+			}
+			if proDefaultEffort {
+				return modelcapabilityqualification.BuildOpenAIChatFunctionToolsProbeRequest(snapshot.DataBinding)
 			}
 			if snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineJPEGProbeID {
 				if len(snapshot.imageChallenge.Body) == 0 {

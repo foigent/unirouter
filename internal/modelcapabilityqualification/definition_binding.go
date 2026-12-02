@@ -58,6 +58,15 @@ var dataProbeImplementations = map[string]func(Binding, modelprofile.Profile) bo
 			p.ReasoningProfile == "reasoning.deepseek-v4-flash-thinking-toggle.v5" &&
 			p.CacheUsageProfile == "cache-usage.deepseek-v4.v1"
 	},
+	DeepSeekStreamFunctionToolsProbeContractID + "@" + DeepSeekProDefaultEffortProbeVersion: func(b Binding, p modelprofile.Profile) bool {
+		return b.CapabilityID == modelprofile.CapabilityReasoningEffort &&
+			p.ID == "deepseek.v4-pro.api" && p.Version == "1.6.0" && p.Provider == "deepseek" && p.Region == "cn" &&
+			b.ExpectedUpstreamModel == "deepseek-v4-pro" && slices.Equal(p.UpstreamModelIDs, []string{b.ExpectedUpstreamModel}) &&
+			slices.Equal(p.EndpointClasses, []string{modelprofile.EndpointClassDeepSeekOfficialOpenAI}) &&
+			p.ProtocolProfile == "protocol.deepseek-openai-chat.v5" &&
+			p.ReasoningProfile == "reasoning.deepseek-v4-pro-thinking-toggle.v5" &&
+			p.CacheUsageProfile == "cache-usage.deepseek-v4.v1"
+	},
 	KimiStreamFunctionToolsProbeContractID + "@1.0.0": validExistingFamilyStreamComposition,
 	KimiStreamFunctionToolsProbeContractID + "@" + KimiStreamReasoningEffortProbeVersion: func(b Binding, p modelprofile.Profile) bool {
 		return b.CapabilityID == modelprofile.CapabilityReasoningEffort &&

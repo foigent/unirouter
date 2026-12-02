@@ -4,6 +4,12 @@ All product releases follow Semantic Versioning (`MAJOR.MINOR.PATCH`). Deploymen
 artifacts additionally retain an immutable runtime version and exact Git commit;
 those build identities do not replace the product version.
 
+## [1.17.3] - 2026-12-02
+
+- Qualify the released DeepSeek V4 Pro Chat 1.6.0 Definition on the current
+  default `reasoning_effort` axis with one bounded streamed Probe and reported
+  terminal usage. The data Bundle adds only the Pro selector.
+
 ## [1.17.2] - 2026-12-01
 
 - Add a versioned 128-token DeepSeek Flash JPEG Probe with visible cell borders

@@ -3,6 +3,7 @@ package modelcapabilityqualification
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -81,6 +82,9 @@ func validateChatStreamFunctionTools(b Binding, contentType string, reader io.Re
 			return invalidOpenAIChatFunctionToolsDiagnostic("stream", "usage", "invalid_usage", err)
 		}
 		if present {
+			if deepSeekProDefaultEffortProbe(b) && !matchesDeepSeekProProbeUsage(raw, usage) {
+				return invalidOpenAIChatFunctionToolsDiagnostic("stream", "usage", "invalid_usage", nil)
+			}
 			observation.PromptTokens = int64(usage.PromptTokens)
 			observation.CompletionTokens = int64(usage.CompletionTokens)
 			observation.TotalTokens = int64(usage.PromptTokens + usage.CompletionTokens)
@@ -183,4 +187,27 @@ func validateChatStreamFunctionTools(b Binding, contentType string, reader io.Re
 		return observation, invalidOpenAIChatFunctionTools("reasoning")
 	}
 	return observation, nil
+}
+
+func matchesDeepSeekProProbeUsage(raw []byte, usage adapters.Usage) bool {
+	if usage.PromptTokens <= 0 || usage.CompletionTokens <= 0 || usage.CompletionTokens > existingFamilyStreamProbeOutputLimit ||
+		usage.TotalTokens-usage.PromptTokens != usage.CompletionTokens {
+		return false
+	}
+	// The generic parser may derive a total. This qualifier requires all three
+	// counters in the original provider usage frame with exact JSON names.
+	var envelope map[string]json.RawMessage
+	var counters map[string]json.RawMessage
+	if json.Unmarshal(raw, &envelope) != nil || json.Unmarshal(envelope["usage"], &counters) != nil {
+		return false
+	}
+	for name, expected := range map[string]int{
+		"prompt_tokens": usage.PromptTokens, "completion_tokens": usage.CompletionTokens, "total_tokens": usage.TotalTokens,
+	} {
+		var value *int
+		if json.Unmarshal(counters[name], &value) != nil || value == nil || *value != expected {
+			return false
+		}
+	}
+	return true
 }

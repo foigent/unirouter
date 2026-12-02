@@ -13,12 +13,19 @@ const (
 	DeepSeekStreamFunctionToolsProbeContractID    = "unirouter.capability-probe.deepseek-chat-stream-tools.v1"
 	DeepSeekStreamReasoningEffortProbeVersion     = "2.0.0"
 	DeepSeekCurrentFlashDefaultEffortProbeVersion = "3.0.0"
+	DeepSeekProDefaultEffortProbeVersion          = "4.0.0"
 	KimiStreamFunctionToolsProbeContractID        = "unirouter.capability-probe.kimi-chat-stream-tools.v1"
 	KimiStreamReasoningEffortProbeVersion         = "2.0.0"
 	KimiStreamReadWriteUsageProbeVersion          = "3.0.0"
 	MiniMaxM31StreamFunctionToolsProbeVersion     = "2.0.0"
 	MiniMaxM3StreamFunctionToolsProbeContractID   = "unirouter.capability-probe.minimax-m3-chat-stream-tools.v1"
 )
+
+const existingFamilyStreamProbeOutputLimit = 1024
+
+func deepSeekProDefaultEffortProbe(b Binding) bool {
+	return b.ProbeContractID == DeepSeekStreamFunctionToolsProbeContractID && b.ProbeContractVersion == DeepSeekProDefaultEffortProbeVersion
+}
 
 func existingFamilyStreamProbe(id string) bool {
 	return id == DeepSeekProviderCompletionProbeContractID || id == DeepSeekStreamFunctionToolsProbeContractID || id == KimiStreamFunctionToolsProbeContractID || id == MiniMaxM3StreamFunctionToolsProbeContractID
@@ -57,7 +64,7 @@ func BuildExistingFamilyStreamFunctionToolsProbeRequest(b Binding) ([]byte, erro
 	}
 	p := b.definition.Profile()
 	protocol, ok := modelprofile.ResolveChatProtocolContract(p.ProtocolProfile)
-	if !ok || !protocol.StreamContract.FunctionToolDeltas || protocol.OutputLimitField == "" || protocol.OutputLimitMax < 1024 {
+	if !ok || !protocol.StreamContract.FunctionToolDeltas || protocol.OutputLimitField == "" || protocol.OutputLimitMax < existingFamilyStreamProbeOutputLimit {
 		return nil, ErrUnsupported
 	}
 	reasoning, ok := modelprofile.ResolveReasoningContract(p.ReasoningProfile)
@@ -70,7 +77,7 @@ func BuildExistingFamilyStreamFunctionToolsProbeRequest(b Binding) ([]byte, erro
 	}
 	payload := map[string]interface{}{
 		"model": b.ExpectedUpstreamModel, "stream": true, "stream_options": map[string]bool{"include_usage": true},
-		"tool_choice": "auto", protocol.OutputLimitField: 1024, "tools": scenario.tools(),
+		"tool_choice": "auto", protocol.OutputLimitField: existingFamilyStreamProbeOutputLimit, "tools": scenario.tools(),
 		"messages": []map[string]string{{"role": "user", "content": scenario.prompt}},
 	}
 	if b.ProbeContractID == DeepSeekProviderCompletionProbeContractID {
@@ -89,7 +96,7 @@ func BuildExistingFamilyStreamFunctionToolsProbeRequest(b Binding) ([]byte, erro
 			return nil, ErrUnsupported
 		}
 	}
-	if b.ProbeContractID == DeepSeekProviderCompletionProbeContractID || (b.ProbeContractID == KimiStreamFunctionToolsProbeContractID && b.ProbeContractVersion == KimiStreamReasoningEffortProbeVersion) ||
+	if deepSeekProDefaultEffortProbe(b) || b.ProbeContractID == DeepSeekProviderCompletionProbeContractID || (b.ProbeContractID == KimiStreamFunctionToolsProbeContractID && b.ProbeContractVersion == KimiStreamReasoningEffortProbeVersion) ||
 		(b.ProbeContractID == DeepSeekStreamFunctionToolsProbeContractID && (b.ProbeContractVersion == DeepSeekStreamReasoningEffortProbeVersion || b.ProbeContractVersion == DeepSeekCurrentFlashDefaultEffortProbeVersion)) {
 		// This version qualifies the existing provider-default effort together
 		// with streamed tools. It does not prove differences between effort levels.

@@ -22,10 +22,15 @@ var (
 	errCapabilityStreamTotalTimeout  = errors.New("capability stream total timed out")
 )
 
-// The request, byte limit, and response qualification are unchanged. Bound
-// only the current Flash contract here, including a shared Probe of that same
-// wire. Older definitions use their original transport and request deadline.
+// These two current, typed contracts have separate stream lifetimes. Older
+// Flash and Pro contracts retain their original request deadline.
 func boundedCurrentDeepSeekCapabilityStream(snapshot modelCapabilitySnapshot) bool {
+	if snapshot.ProbeContractID == modelcapabilityqualification.DeepSeekStreamFunctionToolsProbeContractID &&
+		snapshot.ProbeContractVersion == modelcapabilityqualification.DeepSeekProDefaultEffortProbeVersion {
+		_, err := snapshot.DataBinding.ExecutionProfile()
+		return err == nil && snapshot.OperationID == modelprofile.OperationOpenAIChat &&
+			snapshot.UpstreamModel == "deepseek-v4-pro" && snapshot.CapabilityID == modelprofile.CapabilityReasoningEffort
+	}
 	if snapshot.ProbeContractID != modelcapabilityqualification.DeepSeekProviderCompletionProbeContractID ||
 		snapshot.ProbeContractVersion != modelcapabilityqualification.DeepSeekMeaningfulStreamProbeVersion {
 		return false
