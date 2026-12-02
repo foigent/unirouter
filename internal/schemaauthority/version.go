@@ -27,12 +27,14 @@ const MediaChargeSourceHead = "000133_media_charge_source_facts"
 const NativeInlineJPEGHead = "000134_native_inline_jpeg_public_bindings"
 const CanonicalMediaJobHead = "000135_canonical_media_job_authority"
 const AsyncMediaProviderTaskHead = "000136_async_media_provider_task"
-const LatestSupportedMigration = AsyncMediaProviderTaskHead
+const MediaCustomerSettlementHead = "000137_media_customer_settlement"
+const MediaSpeechTokenSettlementHead = "000138_media_speech_token_settlement"
+const LatestSupportedMigration = MediaSpeechTokenSettlementHead
 
 func SupportedSchemaHeads() []string {
-	return []string{LegacyCapabilityHead, CapabilityExpandHead, StreamCounterExpandHead, SourceFactsExpandHead, ObservationExpandHead, BudgetSnapshotExpandHead, ContentCaptureExpandHead, ContentReclaimExpandHead, PreDispatchExpandHead, ScopedContentExpandHead, XInsightPolicyExpandHead, XInsightAdoptionExpandHead, XInsightCredentialExpandHead, CommercialLicenseRetirementHead, XInsightCommunicationHead, UpstreamReleaseObservationHead, UpstreamObservationRestoreHead, UpgradeAdmissionRecoveryHead, CustomerStandardPricingHead, OpenAIResponsesToolsHead, MediaChargeSourceHead, NativeInlineJPEGHead, CanonicalMediaJobHead, AsyncMediaProviderTaskHead}
+	return []string{LegacyCapabilityHead, CapabilityExpandHead, StreamCounterExpandHead, SourceFactsExpandHead, ObservationExpandHead, BudgetSnapshotExpandHead, ContentCaptureExpandHead, ContentReclaimExpandHead, PreDispatchExpandHead, ScopedContentExpandHead, XInsightPolicyExpandHead, XInsightAdoptionExpandHead, XInsightCredentialExpandHead, CommercialLicenseRetirementHead, XInsightCommunicationHead, UpstreamReleaseObservationHead, UpstreamObservationRestoreHead, UpgradeAdmissionRecoveryHead, CustomerStandardPricingHead, OpenAIResponsesToolsHead, MediaChargeSourceHead, NativeInlineJPEGHead, CanonicalMediaJobHead, AsyncMediaProviderTaskHead, MediaCustomerSettlementHead, MediaSpeechTokenSettlementHead}
 }
 
 func HasUpgradeAdmissionRecovery(head string) bool {
-	return head == UpgradeAdmissionRecoveryHead || head == CustomerStandardPricingHead || head == OpenAIResponsesToolsHead || head == MediaChargeSourceHead || head == NativeInlineJPEGHead || head == CanonicalMediaJobHead || head == AsyncMediaProviderTaskHead
+	return head == UpgradeAdmissionRecoveryHead || head == CustomerStandardPricingHead || head == OpenAIResponsesToolsHead || head == MediaChargeSourceHead || head == NativeInlineJPEGHead || head == CanonicalMediaJobHead || head == AsyncMediaProviderTaskHead || head == MediaCustomerSettlementHead || head == MediaSpeechTokenSettlementHead
 }

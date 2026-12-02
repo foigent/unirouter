@@ -173,7 +173,9 @@ func maintenancePredecessorControlAllowed(artifact, actual []string, environment
 			last == schemaauthority.MediaChargeSourceHead && prior == schemaauthority.OpenAIResponsesToolsHead ||
 			last == schemaauthority.NativeInlineJPEGHead && prior == schemaauthority.MediaChargeSourceHead ||
 			last == schemaauthority.CanonicalMediaJobHead && prior == schemaauthority.NativeInlineJPEGHead ||
-			last == schemaauthority.AsyncMediaProviderTaskHead && prior == schemaauthority.CanonicalMediaJobHead
+			last == schemaauthority.AsyncMediaProviderTaskHead && prior == schemaauthority.CanonicalMediaJobHead ||
+			last == schemaauthority.MediaCustomerSettlementHead && prior == schemaauthority.AsyncMediaProviderTaskHead ||
+			last == schemaauthority.MediaSpeechTokenSettlementHead && prior == schemaauthority.MediaCustomerSettlementHead
 		return err == nil && exactPredecessor &&
 			command == "inspect" && slices.Equal(actual, artifact[:len(artifact)-1])
 	}

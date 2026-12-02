@@ -124,7 +124,7 @@ func ValidateMediaOutcome(
 		return validateWanOutcome(mappedModel, quantities)
 	}
 	if profileID == ProfileMiniMaxH3Video {
-		if mappedModel != MiniMaxH3Video || quantities[UnitOutputVideoDurationMS] != 4000 ||
+		if !IsMiniMaxH3VideoModel(mappedModel) || quantities[UnitOutputVideoDurationMS] != 4000 ||
 			quantities[UnitInputVideoDurationMS] != 0 || quantities[UnitInputImages] != 0 {
 			return protocolError(ErrInvalidResponse, "h3_video_usage_mismatch")
 		}

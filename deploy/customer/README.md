@@ -297,13 +297,13 @@ restoration instruction. This source template does not itself sign or release it
 
 - Repository path: `scripts/source-budget-restore-rebase.sql`
 - Signed payload path: `payload/scripts/source-budget-restore-rebase.sql`
-- SHA-256: `b0c86830372b8175c2eaf48ea0efa441caa01e0d74cc6a3d46993e5e2e81a6e7`
-- Bytes: `19532`
+- SHA-256: `1c221be4731623763b4303fe55690104c9bff4f9a41729b299a8de96a31b6d5f`
+- Bytes: `20380`
 
 After every supported SQL restore, while all database readers/writers are still
 stopped, run this helper with `psql -v ON_ERROR_STOP=1 -f` before restart. It retains
 the former D coverage epoch and records the database restore boundary. With the
-exact supported schema from M119 through M136 it also changes each C recovery
+exact supported schema from M119 through M138 it also changes each C recovery
 epoch in the same transaction, invalidating old C cursors and in-flight grants.
 It does not change money, credentials, source identity, A/B cursors, C
 registration, manifests or object allocation epochs. Any helper failure stops

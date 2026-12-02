@@ -380,6 +380,22 @@ func runOnConnection(ctx context.Context, conn *pgxpool.Conn, dir string, option
 	}
 	plannedVersions := append([]string(nil), appliedVersions...)
 	for _, version := range allowed {
+		if version == schemaauthority.MediaSpeechTokenSettlementHead {
+			if !options.maintenance && !(options.fresh != nil && options.freshExpand == version) {
+				return fmt.Errorf("M138 requires an explicit maintenance/fresh owner")
+			}
+			if err := validateExactLedgerPrefix(plannedVersions, artifactVersions, schemaauthority.MediaCustomerSettlementHead); err != nil {
+				return fmt.Errorf("M138 requires the complete exact M137 ledger: %w", err)
+			}
+		}
+		if version == schemaauthority.MediaCustomerSettlementHead {
+			if !options.maintenance && !(options.fresh != nil && options.freshExpand == version) {
+				return fmt.Errorf("M137 requires an explicit maintenance/fresh owner")
+			}
+			if err := validateExactLedgerPrefix(plannedVersions, artifactVersions, schemaauthority.AsyncMediaProviderTaskHead); err != nil {
+				return fmt.Errorf("M137 requires the complete exact M136 ledger: %w", err)
+			}
+		}
 		if version == schemaauthority.AsyncMediaProviderTaskHead {
 			if !options.maintenance && !(options.fresh != nil && options.freshExpand == version) {
 				return fmt.Errorf("M136 requires an explicit maintenance/fresh owner")
@@ -768,6 +784,12 @@ func migrationTransactionBody(sqlContent string) string {
 }
 
 func validateCommercialRetirement(applied, artifact []string, maintenance, fresh bool) error {
+	if len(artifact) > 0 && artifact[len(artifact)-1] == schemaauthority.MediaSpeechTokenSettlementHead {
+		artifact = artifact[:len(artifact)-1]
+	}
+	if len(artifact) > 0 && artifact[len(artifact)-1] == schemaauthority.MediaCustomerSettlementHead {
+		artifact = artifact[:len(artifact)-1]
+	}
 	if len(artifact) > 0 && artifact[len(artifact)-1] == schemaauthority.AsyncMediaProviderTaskHead {
 		artifact = artifact[:len(artifact)-1]
 	}

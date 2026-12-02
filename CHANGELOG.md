@@ -4,6 +4,22 @@ All product releases follow Semantic Versioning (`MAJOR.MINOR.PATCH`). Deploymen
 artifacts additionally retain an immutable runtime version and exact Git commit;
 those build identities do not replace the product version.
 
+## [1.17.5] - 2026-12-03
+
+- Support MiniMax China H3 Highspeed and Lite 768p four-second text video as
+  separate exact model Definitions on the existing async task protocol.
+- Settle MiniMax ASR and TTS plus Beijing Qwen ASR/TTS and GLM OCR using approved
+  project rates and final provider units. Dual-direction Token prices require
+  both reported directions. Missing billable quantities leave pricing pending.
+
+## [1.17.4] - 2026-12-03
+
+- Enable project-approved prepaid CNY cash settlement for Beijing Qwen Image
+  3.0 and Pro single 1K images, single-page DeepSeek OCR, Beijing Wan3 480p
+  two-second video, and MiniMax China H3 768p four-second video. Freeze the
+  project price when accepting each job and publish the resulting charge only
+  after verified delivery and provider-reported quantities.
+
 ## [1.17.3] - 2026-12-02
 
 - Qualify the released DeepSeek V4 Pro Chat 1.6.0 Definition on the current

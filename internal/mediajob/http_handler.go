@@ -341,6 +341,8 @@ func writeMediaError(w http.ResponseWriter, err error) {
 		if code == "internal_error" {
 			code = "state_conflict"
 		}
+	case errors.Is(err, ErrInsufficientFunds):
+		status = http.StatusPaymentRequired
 	case errors.Is(err, ErrOutputExpired):
 		status = http.StatusGone
 		code = "output_expired"

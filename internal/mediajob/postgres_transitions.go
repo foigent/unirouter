@@ -371,7 +371,12 @@ func (s *PostgresStore) MarkRunning(
 	if tag.RowsAffected() == 1 {
 		return nil
 	}
-	tag, err = s.db.Exec(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err = tx.Exec(ctx, `
 		UPDATE async_media_jobs
 		   SET queue_state='terminal', lease_state='released',
 		       execution_state='terminal', provider_outcome='not_started',
@@ -392,6 +397,9 @@ func (s *PostgresStore) MarkRunning(
 		return fmt.Errorf("mediajob: accept cancellation: %w", err)
 	}
 	if tag.RowsAffected() == 1 {
+		if _, err := s.commitSourceTerminal(ctx, tx, lease.Scope, lease.JobID); err != nil {
+			return err
+		}
 		return ErrCancelled
 	}
 	return ErrLeaseLost
@@ -506,7 +514,23 @@ func (s *PostgresStore) CompleteSuccess(
 	if tag.RowsAffected() != 1 {
 		return Job{}, ErrLeaseLost
 	}
-	_, err = tx.Exec(ctx, `
+	job, err := getJobTx(ctx, tx, lease.Scope, lease.JobID, false)
+	if err != nil {
+		return Job{}, err
+	}
+	amount, settlementID, err := finalizeMediaPriceTx(ctx, tx, job, &result, now)
+	if err != nil {
+		return Job{}, err
+	}
+	if settlementID != nil {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO async_media_charge_facts (
+				fact_id, job_id, org_id, project_id, trigger, amount_state, amount_micros, units, recorded_at, settlement_id
+			) VALUES ($1,$2,$3,$4,'provider_terminal_success_and_output_persisted',$5,$6,$7::jsonb,$8,$9)`,
+			factID, lease.JobID, lease.Scope.OrgID, lease.Scope.ProjectID,
+			ChargeAmountCharged, amount, string(units), now, settlementID)
+	} else {
+		_, err = tx.Exec(ctx, `
 		INSERT INTO async_media_charge_facts (
 		    fact_id, job_id, org_id, project_id, trigger,
 		    amount_state, amount_micros, units, recorded_at
@@ -514,13 +538,14 @@ func (s *PostgresStore) CompleteSuccess(
 		    $1,$2,$3,$4,'provider_terminal_success_and_output_persisted',
 		    'pricing_pending_media_rate_card',NULL,$5::jsonb,$6
 		)`,
-		factID, lease.JobID, lease.Scope.OrgID, lease.Scope.ProjectID,
-		string(units), now,
-	)
+			factID, lease.JobID, lease.Scope.OrgID, lease.Scope.ProjectID,
+			string(units), now,
+		)
+	}
 	if err != nil {
 		return Job{}, fmt.Errorf("mediajob: record charge fact: %w", err)
 	}
-	job, err := getJobTx(ctx, tx, lease.Scope, lease.JobID, false)
+	job, err = getJobTx(ctx, tx, lease.Scope, lease.JobID, false)
 	if err != nil {
 		return Job{}, err
 	}

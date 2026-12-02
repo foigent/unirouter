@@ -101,6 +101,8 @@ func TestNativeAndMediaCarriersOnlyInspectExactPredecessorsInTest(t *testing.T) 
 		{schemaauthority.NativeInlineJPEGHead, schemaauthority.MediaChargeSourceHead},
 		{schemaauthority.CanonicalMediaJobHead, schemaauthority.NativeInlineJPEGHead},
 		{schemaauthority.AsyncMediaProviderTaskHead, schemaauthority.CanonicalMediaJobHead},
+		{schemaauthority.MediaSpeechTokenSettlementHead, schemaauthority.MediaCustomerSettlementHead},
+		{schemaauthority.MediaCustomerSettlementHead, schemaauthority.AsyncMediaProviderTaskHead},
 	} {
 		t.Run(release.head, func(t *testing.T) {
 			index := slices.Index(artifact, release.head)

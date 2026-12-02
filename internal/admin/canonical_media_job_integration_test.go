@@ -37,6 +37,7 @@ import (
 	"github.com/uniroute/unirouter/internal/auth"
 	"github.com/uniroute/unirouter/internal/billing"
 	"github.com/uniroute/unirouter/internal/endpointprotocol"
+	"github.com/uniroute/unirouter/internal/enterprisefinance"
 	"github.com/uniroute/unirouter/internal/gateway"
 	"github.com/uniroute/unirouter/internal/limitpolicy"
 	"github.com/uniroute/unirouter/internal/mediajob"
@@ -57,6 +58,38 @@ import (
 	"github.com/uniroute/unirouter/internal/sourcefacts"
 	"github.com/uniroute/unirouter/internal/testutil"
 )
+
+func TestCanonicalQwenMediaCustomerSettlementIntegration(t *testing.T) {
+	testCanonicalMediaImageJob(t, endpointprotocol.DashScopeQwenImage30, false, false, nil, true)
+}
+
+func TestCanonicalAdditionalNativeMediaCustomerSettlementIntegration(t *testing.T) {
+	for _, model := range []string{endpointprotocol.DashScopeQwenImage30Pro, endpointprotocol.DeepSeekOCR, endpointprotocol.DashScopeWanVideo, endpointprotocol.MiniMaxH3Video} {
+		t.Run(model, func(t *testing.T) {
+			testCanonicalMediaImageJob(t, model, false, false, nil, true)
+		})
+	}
+}
+
+func TestCanonicalNewNativeMediaCustomerSettlementIntegration(t *testing.T) {
+	for _, sku := range []string{endpointprotocol.MiniMaxH3HighspeedVideo, endpointprotocol.MiniMaxH3LiteVideo,
+		endpointprotocol.MiniMaxASR, endpointprotocol.MiniMaxTTS, endpointprotocol.DashScopeASR,
+		endpointprotocol.DashScopeTTS, endpointprotocol.GLMOCR} {
+		t.Run(sku, func(t *testing.T) { testCanonicalMediaImageJob(t, sku, false, false, nil, true) })
+	}
+	for _, test := range []struct {
+		sku     string
+		fixture qwenTTSUsageFixture
+	}{
+		{endpointprotocol.DashScopeTTS, qwenTTSUsageFixture{name: "explicit_zero", usage: `{"input_tokens":12,"output_tokens":0}`, expected: []string{"12", "0"}}},
+		{endpointprotocol.DashScopeTTS, qwenTTSUsageFixture{name: "unknown_output", usage: `{"input_tokens":12,"total_tokens":12}`, expected: []string{"12"}}},
+		{endpointprotocol.DashScopeTTS, qwenTTSUsageFixture{name: "over_authorization", usage: `{"input_tokens":100001,"output_tokens":0}`, expected: []string{"100001", "0"}}},
+		{endpointprotocol.MiniMaxTTS, qwenTTSUsageFixture{name: "explicit_zero", expected: []string{"0"}}},
+		{endpointprotocol.MiniMaxTTS, qwenTTSUsageFixture{name: "unknown_characters"}},
+	} {
+		t.Run(test.sku+"_"+test.fixture.name, func(t *testing.T) { testCanonicalMediaImageJob(t, test.sku, false, false, &test.fixture, true) })
+	}
+}
 
 func TestCanonicalMediaImagePublishesAndDispatchesOriginalProjectJobIntegration(t *testing.T) {
 	for _, upstreamModel := range []string{modelprofile.OpenAIImageFlare, endpointprotocol.DashScopeQwenImage30, endpointprotocol.DashScopeQwenImage30Pro, endpointprotocol.MiniMaxH3Image, endpointprotocol.DashScopeWanVideo, endpointprotocol.MiniMaxH3Video, endpointprotocol.GLMCogVideo, endpointprotocol.GLMImage, endpointprotocol.DeepSeekOCR, endpointprotocol.GLMOCR, endpointprotocol.DeepSeekASR, endpointprotocol.DeepSeekTTS, endpointprotocol.MiniMaxASR, endpointprotocol.MiniMaxTTS, endpointprotocol.GLMASR, endpointprotocol.GLMTTS, endpointprotocol.OpenAITranscribe, endpointprotocol.MiMoASR, endpointprotocol.MiMoTTS,
@@ -87,15 +120,16 @@ type qwenTTSUsageFixture struct {
 	expected    []string
 }
 
-func testCanonicalMediaImageJob(t *testing.T, upstreamModel string, expireProbe, mismatchedOrigin bool, ttsUsage *qwenTTSUsageFixture) {
+func testCanonicalMediaImageJob(t *testing.T, upstreamModel string, expireProbe, mismatchedOrigin bool, ttsUsage *qwenTTSUsageFixture, customerCash ...bool) {
 	t.Helper()
+	paid := len(customerCash) == 1 && customerCash[0]
 	upstreamProvider, origin, upstreamPath := "openai", "https://api.openai.com", "/v1/images/generations"
 	bundlePath, executor := "capability-bundles/openai-image-flare-job.json", modelqualification.MediaImageExecutorContractV1
 	contextLimit, side, unitCount := 32000, 1024, 4
 	isQwen := endpointprotocol.IsDashScopeQwenImageModel(upstreamModel)
 	isMiniMax := upstreamModel == endpointprotocol.MiniMaxH3Image
 	isWan := upstreamModel == endpointprotocol.DashScopeWanVideo
-	isH3Video := upstreamModel == endpointprotocol.MiniMaxH3Video
+	isH3Video := endpointprotocol.IsMiniMaxH3VideoModel(upstreamModel)
 	isCog := upstreamModel == endpointprotocol.GLMCogVideo
 	isGLMImage := upstreamModel == endpointprotocol.GLMImage
 	isGLMOCR := upstreamModel == endpointprotocol.GLMOCR
@@ -123,6 +157,12 @@ func testCanonicalMediaImageJob(t *testing.T, upstreamModel string, expireProbe,
 	} else if isH3Video {
 		upstreamProvider, origin, upstreamPath = "minimax", endpointprotocol.MiniMaxChinaImageOrigin, endpointprotocol.MiniMaxH3VideoEndpoint
 		bundlePath, executor = "capability-bundles/minimax-china-h3-video-job.json", modelqualification.MediaVideoExecutorContractV1
+		switch upstreamModel {
+		case endpointprotocol.MiniMaxH3HighspeedVideo:
+			bundlePath = "capability-bundles/minimax-china-h3-highspeed-video-job.json"
+		case endpointprotocol.MiniMaxH3LiteVideo:
+			bundlePath = "capability-bundles/minimax-china-h3-lite-video-job.json"
+		}
 		contextLimit, unitCount = endpointprotocol.MiniMaxH3VideoPromptBytes, 3
 	} else if isCog {
 		upstreamProvider, origin, upstreamPath = "glm", endpointprotocol.GLMChinaMediaOrigin, endpointprotocol.GLMCogVideoEndpoint
@@ -285,7 +325,7 @@ VALUES($1,$2,$3,$4,'serving','receiving',clock_timestamp()+interval '1 hour')`, 
 	require.NoError(t, png.Encode(&artifactImage, tile))
 	responseWire := fmt.Sprintf(`{"created":1,"data":[{"b64_json":%q}],"usage":{"input_tokens":50,"input_tokens_details":{"text_tokens":50,"image_tokens":0},"output_tokens":50,"total_tokens":100}}`, base64.StdEncoding.EncodeToString(artifactImage.Bytes()))
 	if isQwen {
-		responseWire = fmt.Sprintf(`{"created":1,"data":[{"b64_json":%q}],"usage":{"input_image_count":0,"output_image_count":1,"output_height":1024,"output_width":1024}}`, base64.StdEncoding.EncodeToString(artifactImage.Bytes()))
+		responseWire = fmt.Sprintf(`{"created":1,"data":[{"b64_json":%q}],"usage":{"input_image_count":0,"output_image_count":1,"output_height":1024,"output_width":1024,"input_image_type":"qima_input_1k","output_image_type":"qima_output_1k"}}`, base64.StdEncoding.EncodeToString(artifactImage.Bytes()))
 	} else if isMiniMax {
 		responseWire = fmt.Sprintf(`{"created":1,"output_format":"png","data":[{"b64_json":%q,"size":"1024x1024"}],"usage":{"generated_images":1,"input_tokens":25,"output_tokens":50,"total_tokens":75,"input_tokens_details":{"text_tokens":25,"image_tokens":0},"output_tokens_details":{"image_tokens":50}}}`, base64.StdEncoding.EncodeToString(artifactImage.Bytes()))
 	}
@@ -311,6 +351,14 @@ VALUES($1,$2,$3,$4,'serving','receiving',clock_timestamp()+interval '1 hour')`, 
 		responseWire = string(audioFixture)
 		if isMiniMaxTTS {
 			responseWire = fmt.Sprintf(`{"data":{"audio":%q,"status":2},"extra_info":{"usage_characters":19,"word_count":47,"audio_sample_rate":32000,"audio_format":"wav","audio_size":%d,"audio_channel":1},"base_resp":{"status_code":0}}`, hex.EncodeToString(audioFixture), len(audioFixture))
+			if ttsUsage != nil {
+				unitCount = len(ttsUsage.expected)
+				if unitCount == 0 {
+					responseWire = strings.Replace(responseWire, `"usage_characters":19,`, "", 1)
+				} else {
+					responseWire = strings.Replace(responseWire, `"usage_characters":19`, `"usage_characters":`+ttsUsage.expected[0], 1)
+				}
+			}
 		}
 		if upstreamModel == endpointprotocol.MiMoTTS {
 			responseWire = fmt.Sprintf(`{"id":"mimo-speech-fixture","created":1,"model":"mimo-v2.5-tts","object":"chat.completion","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"","audio":{"data":%q}}}],"usage":{"prompt_tokens":213,"completion_tokens":97,"total_tokens":310}}`, base64.StdEncoding.EncodeToString(audioFixture))
@@ -348,7 +396,7 @@ VALUES($1,$2,$3,$4,'serving','receiving',clock_timestamp()+interval '1 hour')`, 
 			providerTask, statusPrefix = "h3-fixture-original", endpointprotocol.MiniMaxH3VideoStatusPrefix
 			providerAsset = "https://cdn.hailuoai.com/synthetic.mp4"
 			providerAccepted = fmt.Sprintf(`{"task_id":%q}`, providerTask)
-			providerComplete = fmt.Sprintf(`{"task":{"id":%q,"model":"MiniMax-H3","status":"succeeded","content":{"url":%q},"resolution":"768P","duration":4,"modality":"video","task_type":"generation","usage":{"total_seconds":4,"input_seconds":0,"output_seconds":4,"input_image_count":0,"input_audio_seconds":0}}}`, providerTask, providerAsset)
+			providerComplete = fmt.Sprintf(`{"task":{"id":%q,"model":%q,"status":"succeeded","content":{"url":%q},"resolution":"768P","duration":4,"modality":"video","task_type":"generation","usage":{"total_seconds":4,"input_seconds":0,"output_seconds":4,"input_image_count":0,"input_audio_seconds":0}}}`, providerTask, upstreamModel, providerAsset)
 		}
 		if isCog {
 			assetFixture = "glm-cogvideox3-synthetic-720p.mp4"
@@ -626,8 +674,17 @@ VALUES($1,$2,$3,$4,$3,'active',$5) RETURNING id`, org, *projectID, name, auth.Ha
 	store, err := mediajob.NewPostgresStore(pool, mediajob.NewExecutionAuthorizer(evaluator))
 	require.NoError(t, err)
 	store.SetCanonicalRoutes(routes)
+	if paid {
+		store.EnableCustomerCashPricing()
+	}
+
 	require.NoError(t, store.CheckWorkerAuthority(ctx))
-	source, err := sourcefacts.New(pool, sourcefacts.Options{Enabled: true, ObservationsEnabled: true, SourceInstance: "canonical-media-test", CursorSecret: fixtureSecret, I01Enabled: true})
+	sourceInstance := "canonical-media-test"
+	if paid {
+		dbID := sha256.Sum256([]byte(pool.Config().ConnConfig.Database))
+		sourceInstance = fmt.Sprintf("canonical-media-test-%x", dbID[:8])
+	}
+	source, err := sourcefacts.New(pool, sourcefacts.Options{Enabled: true, ObservationsEnabled: true, SourceInstance: sourceInstance, CursorSecret: fixtureSecret, I01Enabled: true})
 	require.NoError(t, err)
 	store.SetSourceMaterializer(source)
 	require.NoError(t, source.CheckReady(ctx))
@@ -652,8 +709,117 @@ VALUES($1,$2,$3,$4,$3,'active',$5) RETURNING id`, org, *projectID, name, auth.Ha
 	mux.Handle("POST /v1/media/jobs", middleware.GatewayAuthAcrossBufferedBody(projectAuth, budget)(middleware.CaptureExecutionContext(source)(http.HandlerFunc(handler.Submit))))
 	mux.Handle("GET /v1/media/jobs/{id}", projectAuth(http.HandlerFunc(handler.Get)))
 	mux.Handle("GET /v1/media/jobs/{id}/content", projectAuth(http.HandlerFunc(handler.Content)))
-	mux.Handle("GET /api/v1/media-jobs/{id}/content", middleware.AdminAuth(pool, "media-fixture")(middleware.CustomerContext(pool)(http.HandlerFunc(handler.AdminContent))))
+	mux.Handle("POST /v1/media/jobs/{id}/cancel", projectAuth(http.HandlerFunc(handler.Cancel)))
+	memberAuth := func(handler http.HandlerFunc) http.Handler {
+		return middleware.AdminAuth(pool, "media-fixture")(middleware.CustomerContext(pool)(handler))
+	}
+	mux.Handle("GET /api/v1/media-jobs/{id}", memberAuth(handler.AdminGet))
+	mux.Handle("GET /api/v1/media-jobs/{id}/content", memberAuth(handler.AdminContent))
 	projectHandler := middleware.OperationIdentityWithSecret(fixtureSecret)(mux)
+	// Independently expected values from each synthetic provider fixture.
+	initialHold, expectedCharge := int64(250000), int64(250000)
+	wantCharged := true
+	switch upstreamModel {
+	case endpointprotocol.MiniMaxASR:
+		expectedCharge = 208000 // 2496 milliseconds × 250000 / 3000
+	case endpointprotocol.MiniMaxTTS:
+		expectedCharge = 9277 // round(19 × 250000 / 512)
+		if ttsUsage != nil {
+			wantCharged, expectedCharge = len(ttsUsage.expected) != 0, 0
+		}
+	case endpointprotocol.DashScopeASR:
+		initialHold, expectedCharge = 425000, 223 // 78 × 5/2 + 16 × 7/4
+	case endpointprotocol.DashScopeTTS:
+		initialHold, expectedCharge = 425000, 58
+		if ttsUsage != nil {
+			wantCharged = ttsUsage.name == "explicit_zero"
+			expectedCharge = 0
+			if wantCharged {
+				expectedCharge = 30
+			}
+		}
+	case endpointprotocol.GLMOCR:
+		initialHold, expectedCharge = 425000, 122 // round(44 × 5/2 + 7 × 7/4)
+	}
+	fixtureName := upstreamModel
+	if ttsUsage != nil {
+		fixtureName += "_" + ttsUsage.name
+	}
+	pay := func(version, rate int64) {
+		t.Helper()
+		var author, secondAdmin int64
+		makeBillingAdmin := func(label string) int64 {
+			var id int64
+			require.NoError(t, pool.QueryRow(ctx, `INSERT INTO users(org_id,username,password_hash,organization_role,role,status)
+				VALUES($1,$2,'fixture','billing_admin','billing_admin','active') RETURNING id`, org, label).Scan(&id))
+			return id
+		}
+		author = makeBillingAdmin(fmt.Sprintf("finance-writer-%d", version))
+		secondAdmin = makeBillingAdmin(fmt.Sprintf("finance-approver-%d", version))
+		r := http.NewServeMux()
+		r.HandleFunc("POST /api/v1/enterprise-finance/customer-price-tables", h.CreateCustomerPriceTable)
+		r.HandleFunc("POST /api/v1/enterprise-finance/customer-price-tables/{table_ref}/{version}/approve", h.ApproveCustomerPriceTable)
+		r.HandleFunc("POST /api/v1/enterprise-finance/customer-price-bindings", h.BindCustomerPriceTable)
+		prices := middleware.AdminAuth(pool, "media-fixture")(middleware.CustomerContext(pool)(middleware.RequireOrganizationRoles(auth.RolePlatformAdmin, auth.RoleBillingAdmin)(r)))
+		apply := func(id int64, route, body string, status int) {
+			t.Helper()
+			token := testutil.MustAdminSessionJWT(t, ctx, pool, id, org, auth.RoleBillingAdmin, "media-fixture")
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/enterprise-finance/"+route, strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+token)
+			got := httptest.NewRecorder()
+			prices.ServeHTTP(got, req)
+			require.Equal(t, status, got.Code, got.Body.String())
+		}
+		operation := mediajob.OperationTextToImage
+		if isVideo {
+			operation = mediajob.OperationTextToVideo
+		} else if isOCR {
+			operation = mediajob.OperationImageToText
+		} else if isASR {
+			operation = mediajob.OperationSpeechToText
+		} else if isTTS {
+			operation = mediajob.OperationTextToSpeech
+		}
+		profile := definition.Profile()
+		scope, ok := enterprisefinance.MediaPriceInput(operation, profile.ProtocolProfile, profile.ProtocolProfileVersion,
+			upstreamModel, profile.Region, upstreamProvider, origin)
+		require.True(t, ok)
+		meters := enterprisefinance.CustomerMediaPriceMeters(scope)
+		require.NotEmpty(t, meters)
+		scopeWire, err := json.Marshal(scope)
+		require.NoError(t, err)
+		rateRow := func(meter endpointprotocol.UnitClass, amount, denominator int64) string {
+			return fmt.Sprintf(`{"meter":%q,"unit_quantity":%q,"amount":{"value_minor":%q,"scale":1000000,"currency":"CNY"}}`,
+				meter, strconv.FormatInt(denominator, 10), strconv.FormatInt(amount, 10))
+		}
+		components := rateRow(meters[0].Class, rate, meters[0].MaximumQuantity)
+		if len(meters) == 2 {
+			components = rateRow(endpointprotocol.UnitOutputTokens, int64(7+4*(version-1)), 4) + "," +
+				rateRow(endpointprotocol.UnitInputTokens, int64(5+2*(version-1)), 2)
+		}
+		body := fmt.Sprintf(`{"org_id":%d,"table_ref":"media-test","version":%d,"effective_from":%q,"entries":[
+		  {"public_model":%q,"operation":"unirouter.media_jobs.v1","media":%s,"components":[%s]}]}`,
+			org, version, time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), model, scopeWire, components)
+		apply(author, "customer-price-tables", body, http.StatusCreated)
+		route := fmt.Sprintf("customer-price-tables/media-test/%d/approve", version)
+		apply(author, route, fmt.Sprintf(`{"org_id":%d}`, org), http.StatusConflict)
+		apply(secondAdmin, route, fmt.Sprintf(`{"org_id":%d}`, org), http.StatusNoContent)
+		apply(secondAdmin, "customer-price-bindings", fmt.Sprintf(`{"org_id":%d,"project_id":%d,"table_ref":"media-test","table_version":%d,"expected_revision":%d}`,
+			org, project, version, version-1), http.StatusCreated)
+	}
+	wallet := func(balance, frozen, spent int64) {
+		t.Helper()
+		var gotBalance, gotFrozen, gotSpent int64
+		require.NoError(t, pool.QueryRow(ctx, `SELECT balance_micros,frozen_micros,total_spent_micros FROM wallets WHERE org_id=$1`,
+			org).Scan(&gotBalance, &gotFrozen, &gotSpent))
+		require.Equal(t, []int64{balance, frozen, spent}, []int64{gotBalance, gotFrozen, gotSpent})
+	}
+	if paid {
+		_, err := pool.Exec(ctx, `INSERT INTO wallets(org_id,balance_micros,currency) VALUES($1,1000000,'CNY')
+			ON CONFLICT (org_id) DO UPDATE SET balance_micros=EXCLUDED.balance_micros`, org)
+		require.NoError(t, err)
+		pay(1, 250000)
+	}
 	call := func(method, path string, apiKeyID int64, intent, prompt string) *httptest.ResponseRecorder {
 		body := ""
 		if prompt != "" {
@@ -809,6 +975,8 @@ VALUES($1,$2,$3,$4,$3,'active',$5) RETURNING id`, org, *projectID, name, auth.Ha
 		}
 		if request.Prompt == "wrong dimensions" {
 			wire = wrongImageWire
+		} else if isQwen && request.Prompt == "wrong billing tier" {
+			wire = strings.Replace(wire, "qima_output_1k", "qima_output_2k", 1)
 		}
 		_, _ = w.Write([]byte(wire))
 	}))
@@ -844,7 +1012,26 @@ VALUES($1,$2,$3,$4,$3,'active',$5) RETURNING id`, org, *projectID, name, auth.Ha
 		require.NotContains(t, result.Body.String(), "canonical_route")
 		return result.Header().Get("Location")
 	}
-	path := submit("success", "canonical test tile")
+	var path string
+	if paid && isQwen {
+		requests := make(chan *httptest.ResponseRecorder, 2)
+		for i := 0; i < 2; i++ {
+			go func() {
+				requests <- call(http.MethodPost, modeloperation.PathMediaJobs, keyID, "success", "canonical test tile")
+			}()
+		}
+		first, second := <-requests, <-requests
+		require.ElementsMatch(t, []int{http.StatusAccepted, http.StatusOK}, []int{first.Code, second.Code})
+		path = first.Header().Get("Location")
+		require.NotEmpty(t, path)
+		require.Equal(t, path, second.Header().Get("Location"))
+	} else {
+		path = submit("success", "canonical test tile")
+	}
+	if paid {
+		wallet(1000000-initialHold, initialHold, 0)
+		pay(2, 300000)
+	}
 	{
 		job, err := store.Get(ctx, mediajob.Scope{OrgID: org, ProjectID: project}, strings.TrimPrefix(path, "/v1/media/jobs/"))
 		require.NoError(t, err)
@@ -856,6 +1043,9 @@ VALUES($1,$2,$3,$4,$3,'active',$5) RETURNING id`, org, *projectID, name, auth.Ha
 	require.EqualValues(t, 1, posts.Load())
 	if isVideo {
 		require.Zero(t, statusReads.Load(), "must persist receipt before starting status reads")
+		if paid {
+			wallet(1000000-initialHold, initialHold, 0)
+		}
 		require.Zero(t, assetReads.Load())
 		var accepted string
 		var attempt int
@@ -896,20 +1086,20 @@ VALUES($1,$2,$3,$4,$3,'active',$5) RETURNING id`, org, *projectID, name, auth.Ha
 	_, err = pool.Exec(ctx, `INSERT INTO project_members(project_id,user_id,role) VALUES($1,$2,'project_viewer')`, project, viewer)
 	require.NoError(t, err)
 	viewerJWT := testutil.MustAdminSessionJWT(t, ctx, pool, viewer, org, auth.RoleViewer, "media-fixture")
-	readAsViewer := func(projectID int64) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodGet, "/api/v1/media-jobs/"+completed.JobID+"/content?project_id="+stringInt64(projectID), nil)
+	readAsViewer := func(projectID int64, content ...bool) *httptest.ResponseRecorder {
+		path := "/api/v1/media-jobs/" + completed.JobID
+		if len(content) == 0 || content[0] {
+			path += "/content"
+		}
+		r := httptest.NewRequest(http.MethodGet, path+"?project_id="+stringInt64(projectID), nil)
 		r.Header.Set("Authorization", "Bearer "+viewerJWT)
 		w := httptest.NewRecorder()
 		projectHandler.ServeHTTP(w, r)
 		return w
 	}
-	if isRemote || isOCR || isSpeech {
+	if isRemote || isOCR || isSpeech || paid {
 		if dir := os.Getenv("CANONICAL_MEDIA_SOURCE_EVIDENCE_DIR"); dir != "" {
-			name := upstreamModel
-			if ttsUsage != nil {
-				name += "_" + ttsUsage.name
-			}
-			dir = filepath.Join(dir, name)
+			dir = filepath.Join(dir, fixtureName)
 			details := call(http.MethodGet, path, keyID, "", "")
 			require.Equal(t, http.StatusOK, details.Code, details.Body.String())
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "project-job.json"), details.Body.Bytes(), 0600))
@@ -924,6 +1114,145 @@ VALUES($1,$2,$3,$4,$3,'active',$5) RETURNING id`, org, *projectID, name, auth.Ha
 	require.Equal(t, http.StatusOK, authorized.Code, authorized.Body.String())
 	require.Equal(t, artifactBytes, authorized.Body.Bytes())
 	require.Equal(t, http.StatusForbidden, readAsViewer(foreignProject).Code)
+	if paid {
+		require.NotNil(t, completed.ChargeFact)
+		jobID := completed.JobID
+		var recordedAmount *int64
+		var rateVersion, revision int64
+		var state, reason string
+		require.NoError(t, pool.QueryRow(ctx, `SELECT t.amount_micros,r.table_version,r.binding_revision,r.state,r.release_reason
+			FROM async_media_customer_reservations r LEFT JOIN transactions t ON t.id=r.settlement_id
+			 AND t.status='completed' AND t.type='settle' AND t.org_id=r.org_id AND t.request_id=r.request_id
+			WHERE r.org_id=$1 AND r.project_id=$2 AND r.job_id=$3 AND r.request_id=$4`, org, project, jobID, completed.RequestID).
+			Scan(&recordedAmount, &rateVersion, &revision, &state, &reason))
+		require.Equal(t, []int64{1, 1}, []int64{rateVersion, revision})
+		details := readAsViewer(project, false)
+		require.Equal(t, http.StatusOK, details.Code, details.Body.String())
+		require.Contains(t, details.Body.String(), completed.RequestID)
+		var amount any
+		var transactionCount int
+		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM transactions WHERE org_id=$1 AND request_id=$2 AND type='settle'`, org, completed.RequestID).Scan(&transactionCount))
+		if wantCharged {
+			require.NotNil(t, completed.ChargeFact.AmountMicros)
+			require.NotNil(t, recordedAmount)
+			require.Equal(t, expectedCharge, *completed.ChargeFact.AmountMicros)
+			require.Equal(t, expectedCharge, *recordedAmount)
+			require.Equal(t, "settled", state)
+			require.Empty(t, reason)
+			require.Equal(t, 1, transactionCount)
+			require.Equal(t, "CNY", completed.ChargeFact.Currency)
+			require.Equal(t, "media_settlement_"+strings.TrimPrefix(jobID, "mediajob_"), completed.ChargeFact.SettlementRef)
+			amount = strconv.FormatInt(expectedCharge, 10)
+			require.Contains(t, details.Body.String(), fmt.Sprintf(`"amount_micros":%q`, amount))
+		} else {
+			require.Nil(t, recordedAmount)
+			require.Nil(t, completed.ChargeFact.AmountMicros)
+			require.Equal(t, "released", state)
+			expectedRelease := "provider_units_unconfirmed"
+			if ttsUsage != nil && ttsUsage.name == "over_authorization" {
+				expectedRelease = "customer_authorization_exceeded"
+			}
+			require.Equal(t, expectedRelease, reason)
+			require.Zero(t, transactionCount)
+			require.NotContains(t, details.Body.String(), `"amount_micros"`)
+		}
+		require.Equal(t, http.StatusOK, readAsViewer(project).Code)
+		replay := call(http.MethodPost, modeloperation.PathMediaJobs, keyID, "success", "canonical test tile")
+		require.Equal(t, http.StatusOK, replay.Code)
+		require.Equal(t, path, replay.Header().Get("Location"))
+		require.EqualValues(t, 1, posts.Load())
+		wallet(1000000-expectedCharge, 0, expectedCharge)
+		_, err := pool.Exec(ctx, "DELETE FROM project_members WHERE project_id=$1 AND user_id=$2", project, viewer)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusForbidden, readAsViewer(project).Code)
+		require.Equal(t, http.StatusForbidden, readAsViewer(project, false).Code)
+		if dir := os.Getenv("CANONICAL_MEDIA_SOURCE_EVIDENCE_DIR"); dir != "" {
+			ledger, err := json.MarshalIndent(map[string]any{
+				"fixture": "synthetic_loopback", "source_instance": sourceInstance,
+				"org_id": org, "project_id": project, "job_id": jobID, "request_id": completed.RequestID,
+				"customer_amount_micros": amount, "currency": completed.ChargeFact.Currency, "settlement_ref": completed.ChargeFact.SettlementRef,
+				"table_version": rateVersion, "binding_revision": revision, "reservation_state": state, "release_reason": reason,
+				"wallet_settlement_count": transactionCount, "viewer_get_status": authorized.Code,
+				"viewer_detail_status": details.Code, "viewer_after_unbind_status": http.StatusForbidden}, "", "  ")
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, fixtureName, "customer-ledger.json"), ledger, 0600))
+		}
+		if !isQwen {
+			if isSpeech || isGLMOCR || upstreamModel == endpointprotocol.MiniMaxH3HighspeedVideo || upstreamModel == endpointprotocol.MiniMaxH3LiteVideo {
+				// The old runtime cannot interpret the new persisted price/definition.
+				tx, err := pool.Begin(ctx)
+				require.NoError(t, err)
+				defer tx.Rollback(ctx)
+				_, err = tx.Exec(ctx, "UPDATE runtime_generations SET state='stopped',ingress_state='absent',revision=revision+1 WHERE instance_id=$1", instance)
+				require.NoError(t, err)
+				err = runMediaMigrationFixture(t, tx, dir, schemaauthority.MediaSpeechTokenSettlementHead+".down.sql")
+				require.ErrorContains(t, err, "M138 down would lose media definition, pricing or settlement compatibility")
+			}
+			return
+		}
+		bad := submit("wrong-dimensions", "wrong dimensions")
+		wallet(450000, 300000, 250000)
+		require.NoError(t, run())
+		wallet(750000, 0, 250000)
+		require.Equal(t, http.StatusConflict, call(http.MethodGet, bad+"/content", keyID, "", "").Code)
+		var failureState, releaseReason string
+		require.NoError(t, pool.QueryRow(ctx, `SELECT state,release_reason FROM async_media_customer_reservations WHERE job_id=$1 AND settlement_id IS NULL`,
+			strings.TrimPrefix(bad, modeloperation.PathMediaJobs+"/")).Scan(&failureState, &releaseReason))
+		require.Equal(t, "released", failureState)
+		require.Equal(t, "job_not_delivered", releaseReason)
+		cancelled := submit("cancel-before-dispatch", "cancelled test job")
+		wallet(450000, 300000, 250000)
+		stopped := call(http.MethodPost, cancelled+"/cancel", keyID, "", "")
+		require.Equal(t, http.StatusOK, stopped.Code, stopped.Body.String())
+		require.Equal(t, http.StatusOK, call(http.MethodPost, cancelled+"/cancel", keyID, "", "").Code)
+		wallet(750000, 0, 250000)
+		require.EqualValues(t, 2, posts.Load(), "cancellation before dispatch does not call the provider")
+		wrongTier := submit("wrong-billing-tier", "wrong billing tier")
+		require.NoError(t, run())
+		require.Equal(t, http.StatusConflict, call(http.MethodGet, wrongTier+"/content", keyID, "", "").Code)
+		wallet(750000, 0, 250000)
+		pay(3, 0)
+		zero := submit("zero", "zero price")
+		require.NoError(t, run())
+		var zeroJob mediajob.Job
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, zero, keyID, "", "").Body.Bytes(), &zeroJob))
+		require.NotNil(t, zeroJob.ChargeFact)
+		require.NotNil(t, zeroJob.ChargeFact.AmountMicros)
+		require.Zero(t, *zeroJob.ChargeFact.AmountMicros)
+		require.NotEmpty(t, zeroJob.ChargeFact.SettlementRef)
+		wallet(750000, 0, 250000)
+		pay(4, 800000)
+		exhausted := call(http.MethodPost, modeloperation.PathMediaJobs, keyID, "no-cash", "unfunded price")
+		require.Equal(t, http.StatusPaymentRequired, exhausted.Code, exhausted.Body.String())
+		require.EqualValues(t, 4, posts.Load())
+		var settlements int
+		require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM transactions WHERE org_id=$1 AND type='settle'", org).Scan(&settlements))
+		require.Equal(t, 2, settlements)
+		down, err := os.ReadFile(filepath.Join(dir, schemaauthority.MediaCustomerSettlementHead+".down.sql"))
+		require.NoError(t, err)
+		tx, err := pool.Begin(ctx)
+		require.NoError(t, err)
+		defer tx.Rollback(ctx)
+		_, err = tx.Exec(ctx, "UPDATE runtime_generations SET state='stopped',ingress_state='absent',revision=revision+1 WHERE instance_id=$1", instance)
+		require.NoError(t, err)
+		rewindNativeMediaSchemaFixture(t, tx, dir)
+		var oldRow []byte
+		require.NoError(t, tx.QueryRow(ctx, `SELECT to_jsonb(r) FROM async_media_customer_reservations r WHERE job_id=$1`, jobID).Scan(&oldRow))
+		require.NoError(t, runMediaMigrationFixture(t, tx, dir, schemaauthority.MediaSpeechTokenSettlementHead+".up.sql"))
+		var migratedRow []byte
+		var fieldsIntroduced bool
+		require.NoError(t, tx.QueryRow(ctx, `SELECT to_jsonb(r)-'output_tokens_maximum_quantity'-'output_tokens_amount_per_unit_micros'-'output_tokens_unit_quantity',
+			output_tokens_maximum_quantity IS NOT NULL OR output_tokens_amount_per_unit_micros IS NOT NULL OR output_tokens_unit_quantity IS NOT NULL
+			FROM async_media_customer_reservations r WHERE job_id=$1`, jobID).Scan(&migratedRow, &fieldsIntroduced))
+		require.JSONEq(t, string(oldRow), string(migratedRow))
+		require.False(t, fieldsIntroduced)
+		_, err = tx.Exec(ctx, "INSERT INTO schema_migrations(version) VALUES($1)", schemaauthority.MediaSpeechTokenSettlementHead)
+		require.NoError(t, err)
+		rewindNativeMediaSchemaFixture(t, tx, dir)
+		_, err = tx.Exec(ctx, strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(down)), "BEGIN;"), "COMMIT;"))
+		require.ErrorContains(t, err, "M137 down would lose media pricing or settlement evidence")
+		return
+	}
 	var chargeFacts, tokenAttempts int
 	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM async_media_charge_facts WHERE org_id=$1 AND project_id=$2 AND amount_micros IS NULL", org, project).Scan(&chargeFacts))
 	require.Equal(t, 1, chargeFacts)
@@ -1281,6 +1610,21 @@ func checkOperationProbeAvailability(t *testing.T, h *Handler, authorize func(st
 	return detail.Body.Bytes()
 }
 
+func runMediaMigrationFixture(t *testing.T, tx pgx.Tx, dir, name string) error {
+	t.Helper()
+	wire, err := os.ReadFile(filepath.Join(dir, name))
+	require.NoError(t, err)
+	_, err = tx.Exec(t.Context(), strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(wire)), "BEGIN;"), "COMMIT;"))
+	return err
+}
+
+func rewindNativeMediaSchemaFixture(t *testing.T, tx pgx.Tx, dir string) {
+	t.Helper()
+	require.NoError(t, runMediaMigrationFixture(t, tx, dir, schemaauthority.MediaSpeechTokenSettlementHead+".down.sql"))
+	_, err := tx.Exec(t.Context(), "DELETE FROM schema_migrations WHERE version=$1", schemaauthority.MediaSpeechTokenSettlementHead)
+	require.NoError(t, err)
+}
+
 func checkCanonicalMediaRollback(t *testing.T, pool *pgxpool.Pool, dir, instance, wantError string) {
 	t.Helper()
 	ctx := t.Context()
@@ -1293,6 +1637,13 @@ func checkCanonicalMediaRollback(t *testing.T, pool *pgxpool.Pool, dir, instance
 		_, err = tx.Exec(ctx, "UPDATE runtime_generations SET state='stopped',ingress_state='absent',revision=revision+1 WHERE instance_id=$1", instance)
 		require.NoError(t, err)
 	}
+	rewindNativeMediaSchemaFixture(t, tx, dir)
+	customerDown, err := os.ReadFile(filepath.Join(dir, schemaauthority.MediaCustomerSettlementHead+".down.sql"))
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(customerDown)), "BEGIN;"), "COMMIT;"))
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, "DELETE FROM schema_migrations WHERE version=$1", schemaauthority.MediaCustomerSettlementHead)
+	require.NoError(t, err)
 	asyncDown, err := os.ReadFile(filepath.Join(dir, schemaauthority.AsyncMediaProviderTaskHead+".down.sql"))
 	require.NoError(t, err)
 	_, err = tx.Exec(ctx, strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(asyncDown)), "BEGIN;"), "COMMIT;"))
@@ -1380,14 +1731,22 @@ func checkCanonicalMediaSourcePages(t *testing.T, read func(string, string, stri
 	require.Equal(t, terminal.OccurredAt, charge.OccurredAt)
 	require.NotNil(t, charge.MediaCharge)
 	require.Equal(t, job.JobID, charge.MediaCharge.JobID)
-	require.Equal(t, mediajob.ChargeAmountPricingPending, charge.MediaCharge.AmountState)
-	require.Nil(t, charge.MediaCharge.CustomerCharge)
+	require.Equal(t, job.ChargeFact.AmountState, charge.MediaCharge.AmountState)
+	if job.ChargeFact.AmountState == mediajob.ChargeAmountCharged {
+		require.NotNil(t, charge.MediaCharge.CustomerCharge)
+		require.Equal(t, strconv.FormatInt(*job.ChargeFact.AmountMicros, 10), charge.MediaCharge.CustomerCharge.AmountMicros)
+		require.Equal(t, "CNY", charge.MediaCharge.CustomerCharge.Currency)
+		require.Equal(t, job.ChargeFact.SettlementRef, charge.MediaCharge.CustomerCharge.SettlementRef)
+	} else {
+		require.Equal(t, mediajob.ChargeAmountPricingPending, charge.MediaCharge.AmountState)
+		require.Nil(t, charge.MediaCharge.CustomerCharge)
+	}
 	require.Len(t, charge.MediaCharge.Units, unitCount)
 	if job.Operation == mediajob.OperationTextToVideo && unitCount != 0 {
 		require.Equal(t, endpointprotocol.UnitInputVideoDurationMS, charge.MediaCharge.Units[0].Class)
 		require.Equal(t, "0", charge.MediaCharge.Units[0].Quantity)
 		require.Equal(t, endpointprotocol.UnitOutputVideoDurationMS, charge.MediaCharge.Units[1].Class)
-		if job.MappedModel == endpointprotocol.MiniMaxH3Video {
+		if endpointprotocol.IsMiniMaxH3VideoModel(job.MappedModel) {
 			require.Equal(t, "4000", charge.MediaCharge.Units[1].Quantity)
 			require.Equal(t, endpointprotocol.UnitInputImages, charge.MediaCharge.Units[2].Class)
 			require.Equal(t, "0", charge.MediaCharge.Units[2].Quantity)
@@ -1448,8 +1807,14 @@ func checkCanonicalMediaSourcePages(t *testing.T, read func(string, string, stri
 		require.Equal(t, []string{"14", "0", "14", "45"}, []string{units[0].Quantity, units[1].Quantity, units[2].Quantity, units[3].Quantity})
 	}
 	if job.ProfileID == endpointprotocol.ProfileMiniMaxTTS {
-		require.Equal(t, endpointprotocol.UnitInputBillableChars, charge.MediaCharge.Units[0].Class)
-		require.Equal(t, "19", charge.MediaCharge.Units[0].Quantity)
+		expected := []string{"19"}
+		if ttsUsage != nil {
+			expected = ttsUsage.expected
+		}
+		for i, quantity := range expected {
+			require.Equal(t, endpointprotocol.UnitInputBillableChars, charge.MediaCharge.Units[i].Class)
+			require.Equal(t, quantity, charge.MediaCharge.Units[i].Quantity)
+		}
 	}
 	if job.ProfileID == endpointprotocol.ProfileDeepSeekOCR {
 		require.Equal(t, endpointprotocol.UnitRecognizedPages, charge.MediaCharge.Units[0].Class)

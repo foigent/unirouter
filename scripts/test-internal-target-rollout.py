@@ -1285,8 +1285,8 @@ class ArtifactOwnerReadFixtureTests(unittest.TestCase):
         bridge,current=self.load_carrier().carrier_read_ledgers(migrations)
         self.assertEqual(bridge[0],"maintenance_predecessor")
         self.assertEqual(current[0],"current")
-        self.assertEqual(bridge[1][-1],"000135_canonical_media_job_authority")
-        self.assertEqual(current[1][-1],"000136_async_media_provider_task")
+        self.assertEqual(bridge[1][-1],"000137_media_customer_settlement")
+        self.assertEqual(current[1][-1],"000138_media_speech_token_settlement")
         self.assertEqual(current[1],sorted(p.name[:-7] for p in migrations.glob("*.up.sql")))
         self.assertEqual(bridge[1],current[1][:-1])
 
@@ -1296,7 +1296,7 @@ class ArtifactOwnerReadFixtureTests(unittest.TestCase):
         for missing in ("000126_commercial_license_retirement", "000127_xinsight_communication_policy",
                         "000128_upstream_release_observation", "000129_upstream_observation_restore_namespace",
                         "000130_upgrade_admission_recovery", "000131_customer_standard_pricing",
-                        "000132_openai_responses_client_tools", "000133_media_charge_source_facts", "000134_native_inline_jpeg_public_bindings", "000135_canonical_media_job_authority", "000136_async_media_provider_task", None):
+                        "000132_openai_responses_client_tools", "000133_media_charge_source_facts", "000134_native_inline_jpeg_public_bindings", "000135_canonical_media_job_authority", "000136_async_media_provider_task", "000137_media_customer_settlement", "000138_media_speech_token_settlement", None):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory(prefix="ur-carrier-current-") as root:
                 for name in original:
                     if name != str(missing)+".up.sql":

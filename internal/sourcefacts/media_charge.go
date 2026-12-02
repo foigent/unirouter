@@ -80,11 +80,11 @@ func (p MediaChargeObservation) validate() error {
 		}
 		return errors.New("unexpected media charge fact")
 	}
-	if !oneOf(p.AmountState, mediajob.ChargeAmountPricingPending, "charged") || p.TerminalStatus != mediajob.OutcomeSucceeded ||
+	if !oneOf(p.AmountState, mediajob.ChargeAmountPricingPending, mediajob.ChargeAmountCharged) || p.TerminalStatus != mediajob.OutcomeSucceeded ||
 		p.ChargeFactID != "mediacharge_"+strings.TrimPrefix(p.JobID, "mediajob_") {
 		return errors.New("invalid pending media charge identity")
 	}
-	if (p.AmountState == "charged") != (p.CustomerCharge != nil) {
+	if (p.AmountState == mediajob.ChargeAmountCharged) != (p.CustomerCharge != nil) {
 		return errors.New("media charge amount is inconsistent with settlement state")
 	}
 	if charge := p.CustomerCharge; charge != nil {
@@ -155,9 +155,25 @@ func (s *Service) mediaChargeObservation(job mediajob.Job) (Observation, error) 
 	p := MediaChargeObservation{AmountState: mediajob.SettlementNotEligible, JobID: job.JobID, TerminalStatus: job.Lifecycle.Outcome, Units: []endpointprotocol.UnitObservation{}}
 	recorded := *job.TerminalAt
 	if fact := job.ChargeFact; fact != nil {
-		if job.Lifecycle.Settlement != mediajob.SettlementChargeFactRecorded || fact.AmountMicros != nil ||
+		if job.Lifecycle.Settlement != mediajob.SettlementChargeFactRecorded ||
 			fact.Trigger != "provider_terminal_success_and_output_persisted" || fact.RecordedAt.Before(recorded) {
 			return Observation{}, errors.New("unsupported media charge authority")
+		}
+		switch fact.AmountState {
+		case mediajob.ChargeAmountCharged:
+			if fact.AmountMicros == nil || *fact.AmountMicros < 0 || fact.SettlementRef == "" {
+				return Observation{}, errors.New("media wallet settlement evidence is missing")
+			}
+			p.CustomerCharge = &MediaCustomerCharge{
+				AmountMicros: strconv.FormatInt(*fact.AmountMicros, 10), Currency: "CNY",
+				AmountScale: 1000000, SettlementRef: fact.SettlementRef,
+			}
+		case mediajob.ChargeAmountPricingPending:
+			if fact.AmountMicros != nil || fact.SettlementRef != "" {
+				return Observation{}, errors.New("pending media charge cannot have a settlement")
+			}
+		default:
+			return Observation{}, errors.New("unsupported media charge state")
 		}
 		p.AmountState, p.ChargeFactID = fact.AmountState, fact.FactID
 		p.Units = append(p.Units, fact.Units...)

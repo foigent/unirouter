@@ -106,13 +106,21 @@ func (p dashScopeQwenImageProfile) ParseResponse(_ context.Context, binding *Bin
 		Model   string            `json:"model"`
 		Created json.Number       `json:"created"`
 		Data    []openAIImageData `json:"data"`
+		Error   *json.RawMessage  `json:"error"`
 		Usage   *struct {
 			InputImages  json.Number `json:"input_image_count"`
 			OutputImages json.Number `json:"output_image_count"`
+			OutputWidth  *int        `json:"output_width"`
+			OutputHeight *int        `json:"output_height"`
+			InputTier    string      `json:"input_image_type"`
+			OutputTier   string      `json:"output_image_type"`
 		} `json:"usage"`
 	}
 	if err := decodeResponseWithLimit(body, &response, MaxOpenAIImageResponseBytes); err != nil {
 		return Outcome{}, err
+	}
+	if response.Error != nil {
+		return Outcome{}, protocolError(ErrInvalidResponse, "qwen_image_provider_error")
 	}
 	if response.Model != "" && response.Model != binding.mappedModel {
 		return Outcome{}, protocolError(ErrInvalidResponse, "qwen_image_model_mismatch")
@@ -134,7 +142,16 @@ func (p dashScopeQwenImageProfile) ParseResponse(_ context.Context, binding *Bin
 	if response.Usage == nil {
 		return Outcome{}, protocolError(ErrMissingUsage, "provider_usage_missing")
 	}
-	input, inputErr := parseNonnegativeInt64(response.Usage.InputImages, string(UnitInputImages))
+	usage := response.Usage
+	// The selected profile always decodes a 1024-square PNG. A provided
+	// provider billing dimension/tier must agree with that verified shape.
+	if usage.OutputWidth != nil && *usage.OutputWidth != 1024 ||
+		usage.OutputHeight != nil && *usage.OutputHeight != 1024 ||
+		usage.InputTier != "" && usage.InputTier != "qima_input_1k" ||
+		usage.OutputTier != "" && usage.OutputTier != "qima_output_1k" {
+		return Outcome{}, protocolError(ErrInvalidResponse, "qwen_image_billing_tier_mismatch")
+	}
+	input, inputErr := parseNonnegativeInt64(usage.InputImages, string(UnitInputImages))
 	output, outputErr := parseNonnegativeInt64(response.Usage.OutputImages, string(UnitOutputImages))
 	if inputErr != nil || outputErr != nil || input != 0 || output != int64(binding.outputCount) {
 		return Outcome{}, protocolError(ErrInvalidResponse, "qwen_image_counts_invalid")

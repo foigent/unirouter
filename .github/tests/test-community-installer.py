@@ -333,7 +333,7 @@ class InstallerFixtureContract(unittest.TestCase):
                 root = Path(tmp).resolve()
                 work = object.__new__(fixture.Acceptance)
                 work.root, work.repo, work.result = root, ROOT, {'checks': []}
-                work.version, work.schema = "1.17.0", fixture.CURRENT_SCHEMA
+                work.version, work.schema = "1.17.0", fixture.ASYNC_MEDIA_SCHEMA
                 work.release_sequence = sequence
                 work.release = root / 'prepared-original-candidate'
                 work.verifier = root / 'verifier'
@@ -391,14 +391,15 @@ class InstallerFixtureContract(unittest.TestCase):
     def test_native_public_entry_binds_the_exact_fresh_single_writer(self):
         cases = (
             ("exact same schema", "1.16.0", fixture.PRICING_SCHEMA, "1.15.8", 25, fixture.PRICING_SCHEMA, 26, "single", {}, "first native install reached"),
-            ("exact migration", "1.17.0", fixture.CURRENT_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 27, "single", {}, "first native install reached"),
-            ("wrong source version", "1.17.0", fixture.CURRENT_SCHEMA, "1.15.8", 26, fixture.PRICING_SCHEMA, 27, "single", {}, "unexpected public delta"),
-            ("wrong source sequence", "1.17.0", fixture.CURRENT_SCHEMA, "1.16.0", 25, fixture.PRICING_SCHEMA, 27, "single", {}, "unexpected public delta"),
-            ("wrong source schema", "1.17.0", fixture.CURRENT_SCHEMA, "1.16.0", 26, fixture.ADMISSION_SCHEMA, 27, "single", {}, "unexpected public delta"),
-            ("wrong target sequence", "1.17.0", fixture.CURRENT_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 28, "single", {}, "immediately follow"),
-            ("edge", "1.17.0", fixture.CURRENT_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 27, "edge", {}, "fresh, single-writer"),
-            ("existing", "1.17.0", fixture.CURRENT_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 27, "single", {"existing": ()}, "fresh, single-writer"),
-            ("origin override", "1.17.0", fixture.CURRENT_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 27, "single", {"origin_sequence": 13}, "fresh, single-writer"),
+            ("exact migration", "1.17.0", fixture.ASYNC_MEDIA_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 27, "single", {}, "first native install reached"),
+            ("unapproved M138 public delta", "1.17.5", fixture.CURRENT_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 29, "single", {}, "unexpected public delta"),
+            ("wrong source version", "1.17.0", fixture.ASYNC_MEDIA_SCHEMA, "1.15.8", 26, fixture.PRICING_SCHEMA, 27, "single", {}, "unexpected public delta"),
+            ("wrong source sequence", "1.17.0", fixture.ASYNC_MEDIA_SCHEMA, "1.16.0", 25, fixture.PRICING_SCHEMA, 27, "single", {}, "unexpected public delta"),
+            ("wrong source schema", "1.17.0", fixture.ASYNC_MEDIA_SCHEMA, "1.16.0", 26, fixture.ADMISSION_SCHEMA, 27, "single", {}, "unexpected public delta"),
+            ("wrong target sequence", "1.17.0", fixture.ASYNC_MEDIA_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 28, "single", {}, "immediately follow"),
+            ("edge", "1.17.0", fixture.ASYNC_MEDIA_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 27, "edge", {}, "fresh, single-writer"),
+            ("existing", "1.17.0", fixture.ASYNC_MEDIA_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 27, "single", {"existing": ()}, "fresh, single-writer"),
+            ("origin override", "1.17.0", fixture.ASYNC_MEDIA_SCHEMA, "1.16.0", 26, fixture.PRICING_SCHEMA, 27, "single", {"origin_sequence": 13}, "fresh, single-writer"),
         )
         for name, target_version, target_schema, version, sequence, schema, target, layout, options, stop in cases:
             with self.subTest(name=name):
@@ -575,7 +576,7 @@ class InstallerFixtureContract(unittest.TestCase):
             self.assertEqual(fixture.source_contract(ROOT).ledger, old.ledger + (fixture.OBSERVATION_SCHEMA, fixture.RESTORE_SCHEMA, fixture.ADMISSION_SCHEMA, fixture.PRICING_SCHEMA,
                 "000132_openai_responses_client_tools", "000133_media_charge_source_facts",
                 "000134_native_inline_jpeg_public_bindings", "000135_canonical_media_job_authority",
-                fixture.CURRENT_SCHEMA,))
+                fixture.ASYNC_MEDIA_SCHEMA, fixture.MEDIA_CUSTOMER_SCHEMA, fixture.CURRENT_SCHEMA,))
 
     def test_retained_m128_contract_reads_the_actual_original_application_source(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -585,9 +586,21 @@ class InstallerFixtureContract(unittest.TestCase):
             self.assertEqual(fixture.source_contract(ROOT).ledger,old.ledger+(fixture.RESTORE_SCHEMA, fixture.ADMISSION_SCHEMA, fixture.PRICING_SCHEMA,
                 "000132_openai_responses_client_tools", "000133_media_charge_source_facts",
                 "000134_native_inline_jpeg_public_bindings", "000135_canonical_media_job_authority",
-                fixture.CURRENT_SCHEMA,))
+                fixture.ASYNC_MEDIA_SCHEMA, fixture.MEDIA_CUSTOMER_SCHEMA, fixture.CURRENT_SCHEMA,))
             self.assertNotIn(fixture.CURRENT_SCHEMA,old.supported_heads)
             self.assertEqual(subprocess.check_output(['git','-C',str(ROOT),'show',fixture.OBSERVATION_COMMIT+':VERSION']).decode().strip(),'1.15.0')
+
+    def test_m136_public_source_is_retained_with_original_delta_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.retained_metadata(root, 'f8cd030b71af3b649eb4642c41e956e5dafee922')
+            previous = fixture.source_contract(root)
+            self.assertEqual(previous.schema, fixture.ASYNC_MEDIA_SCHEMA)
+            self.assertEqual(fixture.FIXTURE_RELEASE_SEQUENCES[previous.schema], 27)
+            self.assertEqual(fixture.source_contract(ROOT).ledger, previous.ledger + (
+                fixture.MEDIA_CUSTOMER_SCHEMA, fixture.CURRENT_SCHEMA))
+            self.assertEqual(fixture.PUBLIC_DELTA_TRANSITIONS[("1.16.0", 26, fixture.PRICING_SCHEMA)],
+                             ("1.17.0", fixture.ASYNC_MEDIA_SCHEMA))
 
     def test_schema_drift_is_rejected_before_any_runtime_operation(self):
         cases = ('bootstrap','native','ledger','unknown','nonliteral','duplicate')

@@ -38,16 +38,26 @@ func mediaSourceSnapshot(job Job, live accessgrantboundary.Snapshot, now time.Ti
 }
 
 func (s *PostgresStore) sourceStageTx(ctx context.Context, tx pgx.Tx, job Job, stage string, snapshot *executioncontext.Snapshot) error {
-	if s.sourceMaterializer == nil || stage == "terminal" && !job.Terminal() {
+	if stage == "terminal" {
+		if !job.Terminal() {
+			return nil
+		}
+		if job.customerPriceReserved && job.ChargeFact == nil {
+			if job.TerminalAt == nil {
+				return domainError(ErrInvalid, "media_customer_terminal_time_missing")
+			}
+			if _, _, err := finalizeMediaPriceTx(ctx, tx, job, nil, *job.TerminalAt); err != nil {
+				return err
+			}
+		}
+	}
+	if s.sourceMaterializer == nil {
 		return nil
 	}
 	return s.sourceMaterializer.MaterializeMediaStageTx(ctx, tx, job, stage, snapshot)
 }
 
 func (s *PostgresStore) sourceTerminalTx(ctx context.Context, tx pgx.Tx, scope Scope, jobID string) error {
-	if s.sourceMaterializer == nil {
-		return nil
-	}
 	job, e := getJobTx(ctx, tx, scope, jobID, false)
 	if e != nil {
 		return e
@@ -63,10 +73,6 @@ type sourceTerminalJob struct {
 // Capture exactly the rows changed by the existing expiry writer. This is not
 // an updated_at poll, and publication waits until all business locks are held.
 func (s *PostgresStore) updateTerminalJobs(ctx context.Context, tx pgx.Tx, jobs *[]sourceTerminalJob, query string, args ...any) error {
-	if s.sourceMaterializer == nil {
-		_, e := tx.Exec(ctx, query, args...)
-		return e
-	}
 	rows, e := tx.Query(ctx, query+" RETURNING job_id,org_id,project_id", args...)
 	if e != nil {
 		return e

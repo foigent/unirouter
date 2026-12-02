@@ -12,6 +12,18 @@ func RuntimeLedgers(artifact []string) ([][]string, error) {
 		return nil, err
 	}
 	end := len(artifact)
+	if end >= 26 && artifact[end-1] == MediaSpeechTokenSettlementHead && artifact[end-2] == MediaCustomerSettlementHead {
+		if _, err := RuntimeLedgers(artifact[:end-1]); err != nil {
+			return nil, err
+		}
+		return [][]string{slices.Clone(artifact)}, nil
+	}
+	if end >= 25 && artifact[end-1] == MediaCustomerSettlementHead && artifact[end-2] == AsyncMediaProviderTaskHead {
+		if _, err := RuntimeLedgers(artifact[:end-1]); err != nil {
+			return nil, err
+		}
+		return [][]string{slices.Clone(artifact)}, nil
+	}
 	if end >= 24 && artifact[end-1] == AsyncMediaProviderTaskHead && artifact[end-2] == CanonicalMediaJobHead {
 		if _, err := RuntimeLedgers(artifact[:end-1]); err != nil {
 			return nil, err
