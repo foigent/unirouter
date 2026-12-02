@@ -842,6 +842,52 @@ func TestModelCapabilityProbeRejectsUnsupportedResponseBeforeDispatch(t *testing
 	}
 }
 
+func TestDeepSeekProDefaultEffortRejectsWrongOriginBeforeDispatch(t *testing.T) {
+	priorWire, err := os.ReadFile("../../capability-bundles/deepseek-streamed-tools.json")
+	require.NoError(t, err)
+	prior, err := publication.DecodeBundleV2(priorWire)
+	require.NoError(t, err)
+	var definition modelprofile.Definition
+	for _, raw := range prior.Definitions {
+		d, err := modelprofile.DecodeDefinition(raw)
+		require.NoError(t, err)
+		if d.Profile().ID == "deepseek.v4-pro.api" {
+			definition = d
+		}
+	}
+	newWire, err := os.ReadFile("../../capability-bundles/deepseek-pro-default-effort.json")
+	require.NoError(t, err)
+	next, err := publication.DecodeBundleV2(newWire)
+	require.NoError(t, err)
+	row := next.BindingDelta[0]
+	b, err := modelcapabilityqualification.BindDefinition(modelcapabilityqualification.Binding{
+		OperationID: row.OperationID, CapabilityID: row.CapabilityID, ExecutionProfileID: row.ExecutionProfileID,
+		ExecutionProfileVersion: row.ExecutionProfileVersion, ProtocolProfileID: row.ProtocolProfileID, ProtocolProfileVersion: row.ProtocolProfileVersion,
+		ProbeContractID: row.ProbeContractID, ProbeContractVersion: row.ProbeContractVersion, ExpectedProvider: row.ExpectedProvider,
+		ExpectedUpstreamModel: row.ExpectedUpstreamModel, PublicPath: row.PublicPath,
+	}, definition)
+	require.NoError(t, err)
+	for _, tc := range []struct{ origin, mode string }{
+		{"https://example.invalid", "base_relative"},
+		{"https://api.deepseek.com", "canonical_v1"},
+	} {
+		h := NewHandler(nil, "fixture-jwt", nil, nil)
+		h.SetModelDeploymentProbeHTTPDoer(canonicalOperationProbeDoerFunc(func(req *http.Request) (*http.Response, error) {
+			t.Fatalf("invalid endpoint reached transport: %s", req.URL.Path)
+			return nil, nil
+		}))
+		result := h.executeModelCapabilityProbe(t.Context(), modelCapabilitySnapshot{
+			Definition: definition, DataBinding: b, Provider: row.ExpectedProvider, BaseURL: tc.origin,
+			AdapterType: adapters.TypeOpenAICompatible, AdapterConfig: json.RawMessage(`{"endpoint_path_mode":"` + tc.mode + `"}`),
+			OperationID: row.OperationID, CapabilityID: row.CapabilityID, UpstreamModel: row.ExpectedUpstreamModel,
+			ProtocolProfileID: row.ProtocolProfileID, ProtocolProfileVersion: row.ProtocolProfileVersion,
+			ProbeContractID: row.ProbeContractID, ProbeContractVersion: row.ProbeContractVersion,
+		}, "fixture-invalid-pro-endpoint")
+		require.Equal(t, "request_build_failed", result.ReasonCode)
+		require.False(t, result.ProviderSuccess)
+	}
+}
+
 func TestPublishedCapabilityBindingsHaveActualResponseValidator(t *testing.T) {
 	paths, err := filepath.Glob("../../capability-bundles/*.json")
 	require.NoError(t, err)
