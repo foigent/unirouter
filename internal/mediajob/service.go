@@ -208,7 +208,8 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (CreateResult, 
 		s.cancelRateReservation(ctx, rateReservation)
 		return CreateResult{}, err
 	}
-	now := s.now().UTC()
+	// Pricing admission and the persisted job use PostgreSQL's microsecond precision.
+	now := s.now().UTC().Truncate(time.Microsecond)
 	operation := request.Operation
 	if operation == "" {
 		operation = OperationTextToImage

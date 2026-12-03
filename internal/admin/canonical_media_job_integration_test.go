@@ -697,7 +697,11 @@ VALUES($1,$2,$3,$4,$3,'active',$5) RETURNING id`, org, *projectID, name, auth.Ha
 	require.NoError(t, err)
 	objects := &canonicalMediaObjectFixture{results: map[string]mediajob.ProviderResult{}}
 	limits := canonicalImageLimitFixture{}
-	service, err := mediajob.NewService(store, objects, cipher, mediajob.NewSubmissionAuthorizer(pool, evaluator), []byte(fixtureSecret), mediajob.ServiceOptions{RuntimeEnabled: true, AdmissionEnabled: true, CanonicalRoutes: routes, LimitPolicy: limits})
+	service, err := mediajob.NewService(store, objects, cipher, mediajob.NewSubmissionAuthorizer(pool, evaluator), []byte(fixtureSecret), mediajob.ServiceOptions{
+		RuntimeEnabled: true, AdmissionEnabled: true, CanonicalRoutes: routes, LimitPolicy: limits,
+		// Force a sub-microsecond clock value on all platforms, as can occur on Linux.
+		Now: func() time.Time { return time.Now().UTC().Truncate(time.Microsecond).Add(321 * time.Nanosecond) },
+	})
 	require.NoError(t, err)
 	handler, err := mediajob.NewHTTPHandler(service, pool)
 	require.NoError(t, err)
