@@ -74,7 +74,9 @@ func (s *Service) MaterializeMediaStageTx(ctx context.Context, tx pgx.Tx, job me
 		}
 	}
 	docs := s.contexts(job.Scope.OrgID, job.Scope.ProjectID, job.RequestID, stage, instant, instant, snapshot)
-	if stage == "terminal" {
+	// Charged media has an authoritative media-charge.v1 record. The
+	// older cost-basis contract has no representation for this settlement.
+	if stage == "terminal" && (job.ChargeFact == nil || job.ChargeFact.AmountState != mediajob.ChargeAmountCharged) {
 		cost := s.document(job.Scope.OrgID, job.Scope.ProjectID, job.RequestID, CostProfile, stage, instant, instant)
 		cost.Cost = &CostDocument{Model: job.RoutingModel, TerminalStatus: job.Lifecycle.Outcome, BasisStatus: "not_applicable", Reference: EconomicReference{Source: "async_media_charge_fact", SourceInstance: s.options.SourceInstance, OrgID: cost.OrgID, ProjectID: cost.ProjectID, RequestID: job.RequestID, Revision: "1", PublicationStatus: "not_applicable"}}
 		if job.ChargeFact != nil {

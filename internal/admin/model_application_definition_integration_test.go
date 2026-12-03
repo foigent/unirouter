@@ -33,6 +33,11 @@ func TestUncompiledDataFirstModelCreationThroughQualificationAndReleaseIntegrati
 	testDataDefinitionOnboarding(t, true)
 }
 
+func TestPublishedGLM53NonzeroProjectQuoteIntegration(t *testing.T) {
+	t.Setenv("TEST_UR_NONZERO_PROJECT_QUOTE", "1")
+	testDataDefinitionOnboarding(t, true)
+}
+
 func testDataDefinitionOnboarding(t *testing.T, dataFirst bool) {
 	pool := testutil.SetupMigratedTestDB(t)
 	ctx := t.Context()

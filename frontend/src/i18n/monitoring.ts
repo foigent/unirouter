@@ -34,6 +34,7 @@ export const monitoringMessages = {
   "暂时无法预览任务输出。": "Could not preview the job output.",
   "计费事实": "Charge facts", "事实 ID": "Fact ID", "记录时间": "Recorded",
   "计价状态": "Pricing status", "待媒体价目表": "Awaiting media pricing",
+  "已结算": "Settled", "客户扣费": "Customer charge",
   "计价状态未确认": "Pricing status unconfirmed", "暂无计费事实": "No charge fact recorded",
   "事实依据": "Evidence", "供应商终态成功且输出已保存": "Provider succeeded and output was saved",
   "事实依据未确认": "Evidence unconfirmed", "已记录用量": "Recorded usage",

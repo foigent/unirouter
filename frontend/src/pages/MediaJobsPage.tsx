@@ -21,7 +21,7 @@ import {
   organizationRoleForUser,
 } from '../navigation';
 import { useAuthStore } from '../store/auth';
-import { EmptyState, MetricTile, PageHeader } from '../ui';
+import { EmptyState, MetricTile, MoneyText, PageHeader } from '../ui';
 import { projectOption } from '../utils/projectDisplay';
 
 const { Text, Title } = Typography;
@@ -89,6 +89,9 @@ interface MediaJob {
     fact_id: string;
     trigger: string;
     amount_state: string;
+    amount_micros?: string;
+    currency?: string;
+    settlement_ref?: string;
     units?: UnitObservation[] | null;
     recorded_at: string;
   };
@@ -215,6 +218,16 @@ export default function MediaJobsPage() {
   );
   const operationLabel = mediaOperationLabels.get(selected?.operation ?? '');
   const chargeFact = selected?.charge_fact;
+  const settledAmount = chargeFact?.amount_state === 'charged'
+    && chargeFact.currency === 'CNY'
+    && typeof chargeFact.amount_micros === 'string'
+    && /^(0|[1-9][0-9]*)$/.test(chargeFact.amount_micros)
+    && /^media_settlement_[a-f0-9]{32}$/.test(chargeFact.settlement_ref ?? '')
+    ? chargeFact.amount_micros
+    : undefined;
+  let pricingStatus: MessageKey = '计价状态未确认';
+  if (chargeFact?.amount_state === 'pricing_pending_media_rate_card') pricingStatus = '待媒体价目表';
+  if (settledAmount !== undefined) pricingStatus = '已结算';
   const observedUnits = chargeFact?.units ?? [];
   const selectedProject = projects.find((project) => project.id === projectID);
   const selectedProjectMembershipRole = canonicalProjectMembershipRole(selectedProject?.current_user_membership_role);
@@ -628,8 +641,11 @@ export default function MediaJobsPage() {
                       size="small"
                       data={[
                         { key: t("事实 ID"), value: chargeFact.fact_id },
-                        { key: t("计价状态"), value: t(chargeFact.amount_state === 'pricing_pending_media_rate_card'
-                          ? '待媒体价目表' : '计价状态未确认') },
+                        { key: t("计价状态"), value: t(pricingStatus) },
+                        ...(settledAmount === undefined ? [] : [{
+                          key: t("客户扣费"),
+                          value: <><MoneyText micros={settledAmount} tone="cost" /> CNY</>,
+                        }]),
                         { key: t("事实依据"), value: t(chargeFact.trigger === 'provider_terminal_success_and_output_persisted'
                           ? '供应商终态成功且输出已保存' : '事实依据未确认') },
                         { key: t("记录时间"), value: displayTime(chargeFact.recorded_at) },

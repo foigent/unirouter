@@ -148,6 +148,12 @@ func PreRetirementLedger(t *testing.T) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(ledger) > 0 && ledger[len(ledger)-1] == schemaauthority.MediaSpeechTokenSettlementHead {
+		ledger = ledger[:len(ledger)-1]
+	}
+	if len(ledger) > 0 && ledger[len(ledger)-1] == schemaauthority.MediaCustomerSettlementHead {
+		ledger = ledger[:len(ledger)-1]
+	}
 	if len(ledger) > 0 && ledger[len(ledger)-1] == schemaauthority.AsyncMediaProviderTaskHead {
 		ledger = ledger[:len(ledger)-1]
 	}
@@ -656,6 +662,7 @@ func TruncateAll(t *testing.T, pool *pgxpool.Pool) {
 		"model_deployment_create_receipts",
 		"model_call_authorizations",
 		"async_media_charge_facts",
+		"async_media_customer_reservations",
 		"async_media_jobs",
 		"enterprise_finance_adjustment_journal_versions",
 		"enterprise_finance_allocation_results",

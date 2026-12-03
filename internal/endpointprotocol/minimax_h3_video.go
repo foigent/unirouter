@@ -11,10 +11,16 @@ import (
 const (
 	ProfileMiniMaxH3Video      = "unirouter.minimax.video.h3.v1"
 	MiniMaxH3Video             = "MiniMax-H3"
+	MiniMaxH3HighspeedVideo    = "MiniMax-H3-Highspeed"
+	MiniMaxH3LiteVideo         = "MiniMax-H3-Lite"
 	MiniMaxH3VideoEndpoint     = "/v2/video_generation"
 	MiniMaxH3VideoStatusPrefix = "/v2/query/video_generation/"
 	MiniMaxH3VideoPromptBytes  = 4096
 )
+
+func IsMiniMaxH3VideoModel(model string) bool {
+	return model == MiniMaxH3Video || model == MiniMaxH3HighspeedVideo || model == MiniMaxH3LiteVideo
+}
 
 type miniMaxH3VideoProfile struct{}
 
@@ -34,7 +40,7 @@ func (miniMaxH3VideoProfile) BuildRequest(ctx context.Context, input BuildInput)
 	if err != nil {
 		return nil, nil, err
 	}
-	if input.BaseURL != MiniMaxChinaImageOrigin || input.MappedModel != MiniMaxH3Video {
+	if input.BaseURL != MiniMaxChinaImageOrigin || !IsMiniMaxH3VideoModel(input.MappedModel) {
 		return nil, nil, protocolError(ErrInvalidConfiguration, "h3_video_binding_invalid")
 	}
 	prompt, err := decodeMediaVideoPrompt(input, MiniMaxH3VideoPromptBytes)
@@ -76,7 +82,7 @@ func (p miniMaxH3VideoProfile) ParseResponse(_ context.Context, binding *Binding
 }
 
 func (miniMaxH3VideoProfile) BuildStatusRequest(ctx context.Context, input BuildInput, taskID string) (*http.Request, error) {
-	if input.BaseURL != MiniMaxChinaImageOrigin || input.MappedModel != MiniMaxH3Video {
+	if input.BaseURL != MiniMaxChinaImageOrigin || !IsMiniMaxH3VideoModel(input.MappedModel) {
 		return nil, protocolError(ErrInvalidConfiguration, "h3_video_status_binding_invalid")
 	}
 	return buildMediaStatusGET(ctx, input, MiniMaxH3VideoStatusPrefix, taskID)
@@ -111,7 +117,7 @@ func (p miniMaxH3VideoProfile) ParseStatusResponse(expectedModel, taskID string,
 		return Outcome{}, err
 	}
 	task := wire.Task
-	if expectedModel != MiniMaxH3Video || !ValidMediaTaskID(taskID) || taskID != task.ID ||
+	if !IsMiniMaxH3VideoModel(expectedModel) || !ValidMediaTaskID(taskID) || taskID != task.ID ||
 		task.Model != expectedModel || (task.Modality != "" && task.Modality != "video") || (task.TaskType != "" && task.TaskType != "generation") {
 		return Outcome{}, protocolError(ErrInvalidResponse, "h3_video_task_identity_mismatch")
 	}

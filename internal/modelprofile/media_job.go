@@ -131,7 +131,7 @@ func SupportsMediaJobBinding(protocol, provider, model string) bool {
 	case endpointprotocol.ProfileDashScopeTTS:
 		return provider == "dashscope" && model == endpointprotocol.DashScopeTTS
 	case endpointprotocol.ProfileMiniMaxH3Video:
-		return provider == "minimax" && model == endpointprotocol.MiniMaxH3Video
+		return provider == "minimax" && endpointprotocol.IsMiniMaxH3VideoModel(model)
 	case endpointprotocol.ProfileMiniMaxH3Image:
 		return provider == "minimax" && model == endpointprotocol.MiniMaxH3Image
 	default:

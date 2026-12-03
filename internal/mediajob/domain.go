@@ -11,6 +11,7 @@ import (
 
 	"github.com/uniroute/unirouter/internal/db"
 	"github.com/uniroute/unirouter/internal/endpointprotocol"
+	"github.com/uniroute/unirouter/internal/enterprisefinance"
 	"github.com/uniroute/unirouter/internal/executionevidence"
 	"github.com/uniroute/unirouter/internal/limitpolicy"
 )
@@ -60,20 +61,22 @@ const (
 	SettlementChargeFactRecorded = "charge_fact_recorded"
 
 	ChargeAmountPricingPending = "pricing_pending_media_rate_card"
+	ChargeAmountCharged        = "charged"
 
 	DefaultRetention = 7 * 24 * time.Hour
 )
 
 var (
-	ErrInvalid       = errors.New("mediajob: invalid input")
-	ErrNotFound      = errors.New("mediajob: not found")
-	ErrConflict      = errors.New("mediajob: conflict")
-	ErrForbidden     = errors.New("mediajob: forbidden")
-	ErrRateLimited   = errors.New("mediajob: rate limited")
-	ErrUnavailable   = errors.New("mediajob: unavailable")
-	ErrLeaseLost     = errors.New("mediajob: lease lost")
-	ErrCancelled     = errors.New("mediajob: cancellation accepted")
-	ErrOutputExpired = errors.New("mediajob: output expired")
+	ErrInvalid           = errors.New("mediajob: invalid input")
+	ErrNotFound          = errors.New("mediajob: not found")
+	ErrConflict          = errors.New("mediajob: conflict")
+	ErrForbidden         = errors.New("mediajob: forbidden")
+	ErrInsufficientFunds = errors.New("mediajob: insufficient available funds")
+	ErrRateLimited       = errors.New("mediajob: rate limited")
+	ErrUnavailable       = errors.New("mediajob: unavailable")
+	ErrLeaseLost         = errors.New("mediajob: lease lost")
+	ErrCancelled         = errors.New("mediajob: cancellation accepted")
+	ErrOutputExpired     = errors.New("mediajob: output expired")
 )
 
 type Error struct {
@@ -155,12 +158,14 @@ type Output struct {
 }
 
 type ChargeFact struct {
-	FactID       string                             `json:"fact_id"`
-	Trigger      string                             `json:"trigger"`
-	AmountState  string                             `json:"amount_state"`
-	AmountMicros *int64                             `json:"amount_micros,omitempty"`
-	Units        []endpointprotocol.UnitObservation `json:"units"`
-	RecordedAt   time.Time                          `json:"recorded_at"`
+	FactID        string                             `json:"fact_id"`
+	Trigger       string                             `json:"trigger"`
+	AmountState   string                             `json:"amount_state"`
+	AmountMicros  *int64                             `json:"amount_micros,string,omitempty"`
+	Currency      string                             `json:"currency,omitempty"`
+	SettlementRef string                             `json:"settlement_ref,omitempty"`
+	Units         []endpointprotocol.UnitObservation `json:"units"`
+	RecordedAt    time.Time                          `json:"recorded_at"`
 }
 
 type Job struct {
@@ -207,6 +212,7 @@ type Job struct {
 	providerTaskID        string
 	providerTaskReadUntil *time.Time
 	dispatchRoute         *mediaDispatchRoute
+	customerPriceReserved bool
 	LeaseOwner            string     `json:"-"`
 	LeaseFence            int64      `json:"lease_fence"`
 	LeaseExpiresAt        *time.Time `json:"lease_expires_at,omitempty"`
@@ -236,6 +242,7 @@ func (j Job) ContentReadable(now time.Time) bool {
 type CreateRecord struct {
 	Job                  Job
 	AllowCreate          bool
+	customerPriceScope   *enterprisefinance.CustomerMediaPriceScope
 	ExpectedLimitSubject limitpolicy.Subject
 	RequestTTL           time.Duration
 }

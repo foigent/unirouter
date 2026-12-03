@@ -49,6 +49,23 @@ func TestH3VideoMeteringIsBoundToExactTask(t *testing.T) {
 	if err != nil || out.ProviderState != MediaTaskCompleted || len(out.Units) != 3 || ValidateMediaOutcome(ProfileMiniMaxH3Video, MiniMaxH3Video, out) != nil {
 		t.Fatalf("terminal result = %+v, %v", out, err)
 	}
+	for _, sku := range []string{MiniMaxH3HighspeedVideo, MiniMaxH3LiteVideo} {
+		body := []byte(strings.Replace(wire, MiniMaxH3Video, sku, 1))
+		out, err := p.ParseStatusResponse(sku, "h3-task", http.StatusOK, body)
+		if err != nil || ValidateMediaOutcome(ProfileMiniMaxH3Video, sku, out) != nil {
+			t.Fatalf("exact %s outcome = %+v, %v", sku, out, err)
+		}
+		if _, err := p.ParseStatusResponse(sku, "another-task", http.StatusOK, body); err == nil {
+			t.Fatal("accepted another task")
+		}
+		if _, err := p.ParseStatusResponse(MiniMaxH3Video, "h3-task", http.StatusOK, body); err == nil {
+			t.Fatal("accepted another SKU")
+		}
+	}
+	max := "MiniMax-H3-Max"
+	if _, err := p.ParseStatusResponse(max, "h3-task", http.StatusOK, []byte(strings.Replace(wire, MiniMaxH3Video, max, 1))); err == nil {
+		t.Fatal("accepted Max under the four-second contract")
+	}
 	for _, pair := range [][2]string{
 		{"h3-task", "other-task"}, {"MiniMax-H3", "MiniMax-H3-Max"},
 		{`"output_seconds":4`, `"output_seconds":4.1`}, {`"input_image_count":0`, `"input_image_count":1`},

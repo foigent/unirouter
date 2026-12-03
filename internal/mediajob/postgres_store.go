@@ -28,6 +28,7 @@ type PostgresStore struct {
 	sourceMaterializer  SourceMaterializer
 	contentPolicy       *contentcapture.PolicyStore
 	canonicalRoutes     *CanonicalRoutes
+	customerCashPricing bool
 }
 
 const (
@@ -51,6 +52,10 @@ func NewPostgresStore(database db.DBQuerier, authorizers ...ExecutionModelAuthor
 
 func (s *PostgresStore) SetCanonicalRoutes(routes *CanonicalRoutes) {
 	s.canonicalRoutes = routes
+}
+
+func (s *PostgresStore) EnableCustomerCashPricing() {
+	s.customerCashPricing = true
 }
 
 // CheckWorkerAuthority prevents a change of route authority from consuming
@@ -93,6 +98,7 @@ const jobColumns = `
     j.lease_expires_at, j.next_attempt_at,
     to_jsonb(j)->'canonical_route', to_jsonb(j)->'canonical_dispatch_route',
     COALESCE(to_jsonb(j)->>'provider_task_id',''), (to_jsonb(j)->>'provider_task_read_until')::timestamptz,
+    COALESCE((to_jsonb(j)->>'customer_price_reserved')::boolean,false),
     j.object_key, j.receipt_key, j.output_sha256, j.output_media_type,
     j.output_size_bytes, j.output_persisted_at, j.output_expires_at,
     j.output_purged_at, j.purge_owner, j.purge_fence, j.purge_expires_at,
@@ -100,7 +106,7 @@ const jobColumns = `
     j.created_at, j.updated_at,
     COALESCE(cf.fact_id, ''), COALESCE(cf.trigger, ''),
     COALESCE(cf.amount_state, ''), cf.amount_micros,
-    COALESCE(cf.units, '[]'::jsonb), cf.recorded_at`
+    COALESCE(cf.units, '[]'::jsonb), cf.recorded_at, COALESCE(to_jsonb(cf)->>'settlement_id','')`
 
 type rowScanner interface {
 	Scan(...any) error
@@ -112,6 +118,7 @@ func scanJobExact(row rowScanner) (Job, error) {
 	var outputSize int64
 	var outputPersisted, outputExpires, outputPurged *time.Time
 	var factID, factTrigger, amountState string
+	var settlementID string
 	var amountMicros *int64
 	var unitsBody, canonicalRoute, canonicalDispatch []byte
 	var factRecordedAt *time.Time
@@ -130,14 +137,14 @@ func scanJobExact(row rowScanner) (Job, error) {
 		&job.Lifecycle.Cancellation, &job.Lifecycle.Object,
 		&job.Lifecycle.Settlement, &job.Attempt, &job.MaxAttempts, &job.SingleUpstreamAttempt,
 		&job.LeaseOwner, &job.LeaseFence, &job.LeaseExpiresAt,
-		&job.NextAttemptAt, &canonicalRoute, &canonicalDispatch, &job.providerTaskID, &job.providerTaskReadUntil, &job.ObjectKey, &job.ReceiptKey,
+		&job.NextAttemptAt, &canonicalRoute, &canonicalDispatch, &job.providerTaskID, &job.providerTaskReadUntil, &job.customerPriceReserved, &job.ObjectKey, &job.ReceiptKey,
 		&outputSHA, &outputMediaType, &outputSize,
 		&outputPersisted, &outputExpires, &outputPurged,
 		&job.PurgeOwner, &job.PurgeFence, &job.PurgeExpiresAt,
 		&job.PurgeAttempt, &job.ErrorCode,
 		&job.StartedAt, &job.TerminalAt, &job.CreatedAt, &job.UpdatedAt,
 		&factID, &factTrigger, &amountState, &amountMicros, &unitsBody,
-		&factRecordedAt,
+		&factRecordedAt, &settlementID,
 	); err != nil {
 		return Job{}, err
 	}
@@ -197,6 +204,10 @@ func scanJobExact(row rowScanner) (Job, error) {
 		job.ChargeFact = &ChargeFact{
 			FactID: factID, Trigger: factTrigger, AmountState: amountState,
 			AmountMicros: amountMicros, Units: units, RecordedAt: *factRecordedAt,
+		}
+		if settlementID != "" {
+			job.ChargeFact.SettlementRef = "media_settlement_" + strings.TrimPrefix(job.JobID, "mediajob_")
+			job.ChargeFact.Currency = "CNY"
 		}
 	}
 	return job, nil
@@ -861,6 +872,11 @@ func (s *PostgresStore) CreateOrGet(
 		return Job{}, false, fmt.Errorf("mediajob: insert: %w", err)
 	}
 	reused := tag.RowsAffected() == 0
+	if !reused && s.customerCashPricing && record.customerPriceScope != nil {
+		if err := reserveMediaPriceTx(ctx, tx, job, *record.customerPriceScope); err != nil {
+			return Job{}, false, err
+		}
+	}
 	row := tx.QueryRow(ctx, `
 		SELECT `+jobColumns+`
 		  FROM async_media_jobs j

@@ -292,6 +292,59 @@ describe('MediaJobsPage', () => {
     expect(billing.queryByText(/¥|CNY|charged|待媒体价目表/)).toBeNull();
   });
 
+  it.each([
+    { amount: '250000', display: '¥0.25' },
+    { amount: '0', display: '¥0.00' },
+    { amount: '9007199254740993', display: '¥9007199254.740993' },
+  ])('shows a settled customer charge of $amount micros in both languages', async ({ amount, display }) => {
+    useAuthStore.setState({ user: { id: 2, username: 'project-reader', role: 'member', org_id: 1 } });
+    mocks.getProjects.mockResolvedValue({ data: [
+      { id: 7, org_id: 1, name: 'Own project', status: 'active', current_user_membership_role: 'project_viewer' },
+      { id: 8, org_id: 1, name: 'Other project', status: 'active' },
+    ] });
+    mocks.getMediaJobs.mockResolvedValue({ data: [
+      { ...JOB, charge_fact: {
+        ...JOB.charge_fact,
+        amount_state: 'charged', amount_micros: amount, currency: 'CNY', settlement_ref: 'media_settlement_1234567890abcdef1234567890abcdef',
+      } },
+      { ...JOB, scope: { org_id: 1, project_id: 8 }, charge_fact: {
+        ...JOB.charge_fact,
+        amount_state: 'charged', amount_micros: '8750000', currency: 'CNY', settlement_ref: 'media_settlement_abcdef1234567890abcdef1234567890',
+      } },
+    ] });
+    render(<><LanguageSwitcher /><MediaJobsPage /></>);
+    const chinese = within(await screen.findByRole('region', { name: '计费事实' }));
+    expect(chinese.getByText('已结算')).toBeTruthy();
+    expect(chinese.getByText('客户扣费')).toBeTruthy();
+    expect(chinese.getByText(display, { exact: true }).parentElement).toHaveTextContent(`${display} CNY`);
+    expect(screen.queryByText('¥8.75')).toBeNull();
+    expect(screen.getByRole('button', { name: '请求取消' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'English' }));
+    const english = within(screen.getByRole('region', { name: 'Charge facts' }));
+    expect(english.getByText('Settled')).toBeTruthy();
+    expect(english.getByText('Customer charge')).toBeTruthy();
+    expect(english.getByText(display, { exact: true }).parentElement).toHaveTextContent(`${display} CNY`);
+    expect(mocks.getMediaJobs).toHaveBeenCalledExactlyOnceWith(7, 1);
+  });
+
+  it.each([
+    { amount_micros: '0250000' },
+    { amount_micros: undefined },
+    { currency: 'USD' },
+    { settlement_ref: undefined },
+    { settlement_ref: 'media_settlement_1' },
+  ])('stays unconfirmed when a paid fact is incomplete or invalid (%j)', async (invalid) => {
+    mocks.getMediaJobs.mockResolvedValue({ data: [{ ...JOB, charge_fact: {
+      ...JOB.charge_fact,
+      amount_state: 'charged', amount_micros: '250000', currency: 'CNY', settlement_ref: 'media_settlement_1234567890abcdef1234567890abcdef',
+      ...invalid,
+    } }] });
+    render(<MediaJobsPage />);
+    const billing = within(await screen.findByRole('region', { name: '计费事实' }));
+    expect(billing.getByText('计价状态未确认')).toBeTruthy();
+    expect(billing.queryByText(/客户扣费|¥|CNY/)).toBeNull();
+  });
+
   it('does not infer a charge fact for jobs that lack one', async () => {
     mocks.getMediaJobs.mockResolvedValue({ data: [{ ...JOB, charge_fact: undefined }] });
     render(<MediaJobsPage />);

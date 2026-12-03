@@ -56,11 +56,17 @@ class OfflineTar:
 
 class UpgradeBoundaryTests(unittest.TestCase):
     def test_customer_pricing_retains_exact_admission_predecessor(self):
-        target_suffix = [M.RESPONSES_TOOLS_SCHEMA, M.MEDIA_CHARGE_SCHEMA, M.NATIVE_INLINE_JPEG_SCHEMA, M.CANONICAL_MEDIA_SCHEMA, M.TARGET_SCHEMA]
+        target_suffix = [M.RESPONSES_TOOLS_SCHEMA, M.MEDIA_CHARGE_SCHEMA, M.NATIVE_INLINE_JPEG_SCHEMA, M.CANONICAL_MEDIA_SCHEMA, M.ASYNC_MEDIA_SCHEMA, M.MEDIA_CUSTOMER_SCHEMA, M.TARGET_SCHEMA]
         self.assertEqual(M.transition_ledger([M.ADMISSION_SCHEMA]), [M.ADMISSION_SCHEMA, M.CUSTOMER_PRICING_SCHEMA, *target_suffix])
         self.assertEqual(M.transition_ledger([M.CUSTOMER_PRICING_SCHEMA]), [M.CUSTOMER_PRICING_SCHEMA, *target_suffix])
         self.assertEqual(M.transition_ledger([M.RESTORE_SCHEMA]), [M.RESTORE_SCHEMA, M.ADMISSION_SCHEMA, M.CUSTOMER_PRICING_SCHEMA, *target_suffix])
         self.assertEqual(M.transition_ledger([M.RESPONSES_TOOLS_SCHEMA]), target_suffix)
+
+    def test_media_customer_settlement_maps_finite_maintenance_suffix(self):
+        self.assertEqual(M.transition_ledger([M.ASYNC_MEDIA_SCHEMA]), [M.ASYNC_MEDIA_SCHEMA, M.MEDIA_CUSTOMER_SCHEMA, M.MEDIA_SPEECH_TOKEN_SCHEMA])
+        self.assertEqual(M.transition_ledger([M.MEDIA_CUSTOMER_SCHEMA]), [M.MEDIA_CUSTOMER_SCHEMA, M.MEDIA_SPEECH_TOKEN_SCHEMA])
+        with self.assertRaises(M.install.InstallError):
+            M.transition_ledger([M.CANONICAL_MEDIA_SCHEMA, "000137_unknown_customer_settlement"])
 
     def test_native_lease_expiry_preserves_postgres_precision_and_offsets(self):
         for digits in range(7):
@@ -859,7 +865,14 @@ class WholeUpgradeTests(unittest.TestCase):
             if M.ASYNC_MEDIA_SCHEMA in meta["ledger"]:
                 job.update(provider_task_id=None, provider_task_read_until=None, provider_status_reads=0)
                 probe_tasks["model_deployment_async_probe_tasks"] = []
-            return {**pricing, **contracts, **probe_tasks, "async_media_jobs": [job], "business_history": data["business"], "model_deployments": data["models"], "xinsight_connector_installations": data["setups"], "admin_sessions":data["sessions"],
+            charge = {"job_id": "legacy-media", "amount_micros": None, "amount_state": "pricing_pending_media_rate_card"}
+            media_customer = {}
+            if M.MEDIA_CUSTOMER_SCHEMA in meta["ledger"]:
+                job["customer_price_reserved"] = False
+                charge["settlement_id"] = None
+                media_customer["async_media_customer_reservations"] = []
+            return {**pricing, **contracts, **probe_tasks, **media_customer, "async_media_jobs": [job],
+                "async_media_charge_facts": [charge], "business_history": data["business"], "model_deployments": data["models"], "xinsight_connector_installations": data["setups"], "admin_sessions":data["sessions"],
                 "schema_migrations": [{"version": value} for value in meta["ledger"]],
                 "runtime_generations": meta["generations"], "runtime_support_manifests": meta["manifests"],
                 "runtime_ingress_changes": meta["ingress"], "release_state": [meta["release"]], "release_history": meta["history"],
@@ -896,6 +909,10 @@ class WholeUpgradeTests(unittest.TestCase):
             if query == "SELECT count(*) FROM async_media_jobs WHERE provider_task_id IS NOT NULL OR provider_task_read_until IS NOT NULL OR provider_status_reads<>0;":
                 return str(sum(row.get("provider_task_id") is not None or row.get("provider_task_read_until") is not None or row.get("provider_status_reads", 0) != 0
                                for row in tables(db)["async_media_jobs"]))
+            if query == "SELECT count(*) FROM async_media_jobs WHERE customer_price_reserved;":
+                return str(sum(bool(row.get("customer_price_reserved")) for row in tables(db)["async_media_jobs"]))
+            if query == "SELECT count(*) FROM async_media_charge_facts WHERE settlement_id IS NOT NULL;":
+                return str(sum(row.get("settlement_id") is not None for row in tables(db)["async_media_charge_facts"]))
             if "FROM pg_tables" in query: return json.dumps(sorted(tables(db)))
             if "fingerprints;" in query:
                 result = {}
@@ -908,7 +925,7 @@ class WholeUpgradeTests(unittest.TestCase):
                     if name in contract_tables and "WHERE NOT (introduced_migration IN" in part:
                         heads = re.findall("'([^']*)'", part.split("WHERE NOT (introduced_migration IN", 1)[1])
                         values = [row for row in values if row["introduced_migration"] not in heads]
-                    if name == "async_media_jobs":
+                    if name in ("async_media_jobs", "async_media_charge_facts"):
                         excluded = re.findall("-'([^']*)'", part)
                         values = [{key: value for key, value in row.items() if key not in excluded} for row in values]
                     if name == "schema_migrations" and "WHERE version NOT IN" in part:

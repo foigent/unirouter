@@ -9,18 +9,24 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	"github.com/uniroute/unirouter/internal/auth"
 	"github.com/uniroute/unirouter/internal/billing"
+	"github.com/uniroute/unirouter/internal/enterprisefinance"
 	"github.com/uniroute/unirouter/internal/filter"
 	"github.com/uniroute/unirouter/internal/gateway"
 	"github.com/uniroute/unirouter/internal/guardrail"
 	"github.com/uniroute/unirouter/internal/middleware"
 	"github.com/uniroute/unirouter/internal/modelauthz"
 	"github.com/uniroute/unirouter/internal/modelexecution"
+	"github.com/uniroute/unirouter/internal/modeloperation"
 	"github.com/uniroute/unirouter/internal/modelprofile"
 	"github.com/uniroute/unirouter/internal/modelrouting"
 	"github.com/uniroute/unirouter/internal/models"
@@ -55,9 +61,45 @@ func verifyFirstDataGateway(t *testing.T, h *Handler, actor func(string, string,
 	_, err = pool.Exec(ctx, `INSERT INTO runtime_generations(instance_id,artifact_digest,compatibility_epoch,schema_head,state,ingress_state,lease_expires_at) VALUES($1,$2,$3,$4,'serving','receiving',clock_timestamp()+interval '1 hour')`, identity.Instance, identity.Artifact, runtimegeneration.CompatibilityEpoch, schemaauthority.LatestSupportedMigration)
 	require.NoError(t, err)
 	_, _ = serveCanonicalLifecycleMutation(t, h, actor, release.ReleaseRef, "activate-initial", fmt.Sprintf(`{"expected_release_version":%d,"reason":"uncompiled data first activation fixture"}`, release.Version), "data-first-activate", h.ActivateInitialCanonicalDeploymentLifecycle, http.StatusOK)
-	var keyID int64
-	require.NoError(t, pool.QueryRow(ctx, `INSERT INTO api_keys(org_id,name,key_prefix,key_hash,status) VALUES($1,'data-first-fixture','data-first',repeat('a',64),'active') RETURNING id`, org).Scan(&keyID))
+	const fixtureKey = "synthetic-data-first-project"
+	const keyHashSecret = "data-first-owned-project-key-hash"
+	paid := os.Getenv("TEST_UR_NONZERO_PROJECT_QUOTE") == "1"
+	var keyID, project int64
+	if paid {
+		require.NoError(t, pool.QueryRow(ctx, `INSERT INTO projects(org_id,name,slug,status,budget_period)
+			VALUES($1,'text-price-project','text-price-project','active','none') RETURNING id`, org).Scan(&project))
+		require.NoError(t, pool.QueryRow(ctx, `INSERT INTO api_keys(org_id,project_id,name,key_prefix,key_hash,status)
+			VALUES($1,$2,'data-first-fixture','data-first',$3,'active') RETURNING id`, org, project,
+			auth.HashAPIKey(fixtureKey, keyHashSecret)).Scan(&keyID))
+		_, err := pool.Exec(ctx, `INSERT INTO wallets(org_id,balance_micros,currency) VALUES($1,1000000,'CNY')`, org)
+		require.NoError(t, err)
+		price, err := enterprisefinance.NewPostgresStore(pool)
+		require.NoError(t, err)
+		var components []enterprisefinance.RateComponent
+		for meter, micros := range map[string]string{
+			enterprisefinance.MeterInputTokens: "2000000", enterprisefinance.MeterOutputTokens: "4000000",
+			enterprisefinance.MeterCacheReadTokens: "1000000", enterprisefinance.MeterCacheCreationTokens: "3000000",
+		} {
+			components = append(components, enterprisefinance.RateComponent{Meter: meter, UnitQuantity: "1000000",
+				Amount: enterprisefinance.Amount{ValueMinor: micros, Currency: "CNY", Scale: 1_000_000}})
+		}
+		_, err = price.CreateCustomerPriceTable(ctx, enterprisefinance.CustomerPriceTable{
+			OrgID: org, Ref: "synthetic-text-project-price", Version: 1, EffectiveFrom: time.Now().Add(-time.Hour),
+			Entries: []enterprisefinance.CustomerPriceEntry{{PublicModel: application.PublicModel.ModelName,
+				Operation: modeloperation.IDChatCompletions, Components: components}},
+		}, "user:test-text-price-author")
+		require.NoError(t, err)
+		require.NoError(t, price.ApproveCustomerPriceTable(ctx, org, "synthetic-text-project-price", 1, "user:test-text-price-reviewer"))
+		_, err = price.BindCustomerPriceTable(ctx, enterprisefinance.CustomerPriceBinding{OrgID: org, ProjectID: project,
+			TableRef: "synthetic-text-project-price", TableVersion: 1}, 0, "user:test-text-price-reviewer")
+		require.NoError(t, err)
+	} else {
+		require.NoError(t, pool.QueryRow(ctx, `INSERT INTO api_keys(org_id,name,key_prefix,key_hash,status) VALUES($1,'data-first-fixture','data-first',repeat('a',64),'active') RETURNING id`, org).Scan(&keyID))
+	}
 	bill := billing.NewBilling(pool, nil).WithMode(billing.BillingModeCostObservation)
+	if paid {
+		bill.WithMode(billing.BillingModePrepaidEnforced).WithRequestPricingAuthority(billing.RequestPricingAuthorityCustomerStandard)
+	}
 	journal, err := outbox.New(pool, outbox.DefaultOptions())
 	require.NoError(t, err)
 	bill.SetOutbox(journal)
@@ -73,6 +115,14 @@ func verifyFirstDataGateway(t *testing.T, h *Handler, actor func(string, string,
 	guard, err := guardrail.NewService(pool, filter.NewDFAFilter(nil), []byte("data-first-guardrail-secret"), guardrail.DefaultOptions())
 	require.NoError(t, err)
 	relay.SetGuardrail(guard)
+	resolver, err := middleware.NewClientIPResolver(nil)
+	require.NoError(t, err)
+	keyAuth := middleware.GatewayAuthWithAgentCapabilitiesAndClientIP(pool, keyHashSecret, nil, resolver)
+	if paid {
+		evaluator, err := modelauthz.NewEvaluator(pool, "integration")
+		require.NoError(t, err)
+		relay.SetModelAuthorization(evaluator)
+	}
 	calls := 0
 	relay.SetProviderHTTPDoer(canonicalOperationProbeDoerFunc(func(r *http.Request) (*http.Response, error) {
 		calls++
@@ -92,15 +142,22 @@ func verifyFirstDataGateway(t *testing.T, h *Handler, actor func(string, string,
 	invoke := func(handle http.HandlerFunc, id string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 		requestCtx := runtimegeneration.WithIdentity(r.Context(), identity)
-		requestCtx = context.WithValue(requestCtx, middleware.CtxOrgID, org)
-		requestCtx = context.WithValue(requestCtx, middleware.CtxKeyID, keyID)
-		requestCtx = context.WithValue(requestCtx, middleware.CtxAPIKey, &models.ApiKey{ID: keyID, OrgID: org, Status: "active"})
-		requestCtx = context.WithValue(requestCtx, middleware.CtxModelAlias, application.PublicModel.ModelName)
-		requestCtx = modelauthz.WithDecision(requestCtx, modelauthz.Decision{ContractVersion: modelauthz.ContractVersion, Allowed: true, Endpoint: "/v1/chat/completions", RequestedModel: application.PublicModel.ModelName, ResolvedModel: application.PublicModel.ModelName, RuntimeMutation: "none"})
+		if paid {
+			r.Header.Set("Authorization", "Bearer "+fixtureKey)
+		} else {
+			requestCtx = context.WithValue(requestCtx, middleware.CtxOrgID, org)
+			requestCtx = context.WithValue(requestCtx, middleware.CtxKeyID, keyID)
+			requestCtx = context.WithValue(requestCtx, middleware.CtxAPIKey, &models.ApiKey{ID: keyID, OrgID: org, Status: "active"})
+			requestCtx = context.WithValue(requestCtx, middleware.CtxModelAlias, application.PublicModel.ModelName)
+			requestCtx = modelauthz.WithDecision(requestCtx, modelauthz.Decision{ContractVersion: modelauthz.ContractVersion, Allowed: true, Endpoint: "/v1/chat/completions", RequestedModel: application.PublicModel.ModelName, ResolvedModel: application.PublicModel.ModelName, RuntimeMutation: "none"})
+		}
 		r = r.WithContext(requestCtx)
 		r.Header.Set(middleware.IdempotencyKeyHeader, id)
 		budget := payloadpolicy.MustNewBudget(payloadpolicy.DefaultLimits())
 		guarded := payloadpolicy.RequestMiddleware(budget, payloadpolicy.ProfileChatRequest, middleware.GetOrgIDFromContext)(middleware.StrictJSONIngress(handle))
+		if paid {
+			guarded = keyAuth(guarded)
+		}
 		w := httptest.NewRecorder()
 		middleware.OperationIdentityWithSecret("data-first-operation-secret")(guarded).ServeHTTP(w, r)
 		return w
@@ -128,6 +185,38 @@ func verifyFirstDataGateway(t *testing.T, h *Handler, actor func(string, string,
 	require.Equal(t, "settled", state)
 	require.Equal(t, identity.Instance, instance)
 	require.NotEmpty(t, snapshot)
+	if paid {
+		var input, uncached, output, read, write, charged int64
+		var quoteVersion, quoteRef string
+		require.NoError(t, pool.QueryRow(ctx, `SELECT f.prompt_tokens,f.uncached_prompt_tokens,f.completion_tokens,
+			f.cache_read_tokens,f.cache_creation_tokens,f.charged_cost_micros,f.pricing_version,
+			q.receipt#>>'{selection,binding,table_ref}'
+			FROM freeze_idempotency f JOIN customer_charge_quote_receipts q USING(org_id,request_id)
+			WHERE f.org_id=$1 AND f.project_id=$2 AND f.request_id=$3 AND f.status='settled'`,
+			org, project, requestID).Scan(&input, &uncached, &output, &read, &write, &charged, &quoteVersion, &quoteRef))
+		require.Equal(t, []int64{100, 90, 20, 10, 0, 270}, []int64{input, uncached, output, read, write, charged})
+		require.Equal(t, input, uncached+read+write)
+		require.Equal(t, charged, uncached*2+read+write*3+output*4)
+		require.Contains(t, string(stream), `"completion_tokens_details":{"reasoning_tokens":5}`)
+		require.Equal(t, "synthetic-text-project-price", quoteRef)
+		var moneyAmount, frozen, spent int64
+		require.NoError(t, pool.QueryRow(ctx, `SELECT t.amount_micros,w.frozen_micros,w.total_spent_micros
+			FROM transactions t JOIN wallets w USING(org_id) WHERE t.org_id=$1 AND t.request_id=$2 AND t.type='settle'`,
+			org, requestID).Scan(&moneyAmount, &frozen, &spent))
+		require.Equal(t, []int64{charged, 0, charged}, []int64{moneyAmount, frozen, spent})
+		if dir := os.Getenv("CANONICAL_TEXT_PRICE_EVIDENCE_DIR"); dir != "" {
+			body, err := json.MarshalIndent(map[string]any{"synthetic_provider": true, "ordinary_route": "/v1/chat/completions",
+				"provider": definition.Profile().Provider, "upstream_model": definition.Profile().UpstreamModelIDs[0],
+				"org_id": org, "project_id": project, "request_id": requestID, "actual_provider_posts": calls,
+				"terminal": "settled", "currency": "CNY", "charged_cost_micros": "270", "price_table_ref": quoteRef,
+				"quote_version": quoteVersion, "provider_prompt_tokens": input, "uncached_input_tokens": uncached, "output_tokens": output,
+				"cache_read_tokens": read, "cache_creation_billed_tokens": write, "raw_completion_reasoning_tokens": 5, "reasoning_additional_customer_micros": 0,
+				"customer_component_micros": map[string]int64{"uncached_input": uncached * 2, "cache_read": read, "cache_creation": write * 3, "output": output * 4}}, "", "  ")
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "glm-53-customer-quote.json"), body, 0600))
+		}
+		return
+	}
 	for query, expected := range map[string]int{
 		`SELECT count(*) FROM billing_provider_attempts WHERE request_id=$1`:                                  1,
 		`SELECT count(*) FROM billing_observation_receipts WHERE request_id=$1 AND terminal_status='settled'`: 1,

@@ -43,9 +43,11 @@ MEDIA_CHARGE_SCHEMA = "000133_media_charge_source_facts"
 NATIVE_INLINE_JPEG_SCHEMA = "000134_native_inline_jpeg_public_bindings"
 CANONICAL_MEDIA_SCHEMA = "000135_canonical_media_job_authority"
 ASYNC_MEDIA_SCHEMA = "000136_async_media_provider_task"
+MEDIA_CUSTOMER_SCHEMA = "000137_media_customer_settlement"
+MEDIA_SPEECH_TOKEN_SCHEMA = "000138_media_speech_token_settlement"
 TARGET_SCHEMA = install.SCHEMA
 MAINTENANCE_SCHEMAS = (SOURCE_SCHEMA, OBSERVATION_SCHEMA, RESTORE_SCHEMA, ADMISSION_SCHEMA, CUSTOMER_PRICING_SCHEMA,
-                       RESPONSES_TOOLS_SCHEMA, MEDIA_CHARGE_SCHEMA, NATIVE_INLINE_JPEG_SCHEMA, CANONICAL_MEDIA_SCHEMA, ASYNC_MEDIA_SCHEMA)
+                       RESPONSES_TOOLS_SCHEMA, MEDIA_CHARGE_SCHEMA, NATIVE_INLINE_JPEG_SCHEMA, CANONICAL_MEDIA_SCHEMA, ASYNC_MEDIA_SCHEMA, MEDIA_CUSTOMER_SCHEMA, MEDIA_SPEECH_TOKEN_SCHEMA)
 TOKEN_CHARGE = "unirouter.provider-final-token-charge.v1"
 TOKEN_IDEMPOTENCY = "unirouter.public-at-most-once.v1"
 MEDIA_CHARGE = "unirouter.provider-media-charge-fact.v1"
@@ -1477,6 +1479,13 @@ class Upgrade(Installation):
             require(self.sql("SELECT count(*) FROM async_media_jobs WHERE provider_task_id IS NOT NULL OR provider_task_read_until IS NOT NULL OR provider_status_reads<>0;") == "0",
                     "Existing media jobs gained provider task state before admission")
             media_columns.extend(("provider_task_id", "provider_task_read_until", "provider_status_reads"))
+        if MEDIA_CUSTOMER_SCHEMA in added:
+            require(self.sql("SELECT count(*) FROM async_media_jobs WHERE customer_price_reserved;") == "0",
+                    "Existing media jobs gained a customer hold before admission")
+            require(self.sql("SELECT count(*) FROM async_media_charge_facts WHERE settlement_id IS NOT NULL;") == "0",
+                    "Existing media facts gained a settlement before admission")
+            media_columns.append("customer_price_reserved")
+            projections["async_media_charge_facts"] = ("to_jsonb(t)-'settlement_id'", "")
         if media_columns:
             projections["async_media_jobs"] = ("to_jsonb(t)" + "".join("-'" + column + "'" for column in media_columns), "")
         contract_heads = [head for head in added if head in QUALIFIED_EXECUTION_MIGRATIONS]
@@ -1493,12 +1502,23 @@ class Upgrade(Installation):
                 require(sorted(rows.splitlines()) == sorted("|".join(row[:width]) for row in expected_contracts),
                         "New migration-owned public execution support differs")
                 projections[table] = ("to_jsonb(t)", " WHERE NOT (" + condition + ")")
+        if MEDIA_SPEECH_TOKEN_SCHEMA in added and MEDIA_CUSTOMER_SCHEMA not in added:
+            output_columns = ("output_tokens_maximum_quantity", "output_tokens_amount_per_unit_micros", "output_tokens_unit_quantity")
+            condition = " OR ".join(column + " IS NOT NULL" for column in output_columns)
+            require(self.sql("SELECT count(*) FROM async_media_customer_reservations WHERE " + condition + ";") == "0",
+                    "Existing media reservations gained additional pricing before admission")
+            projections["async_media_customer_reservations"] = ("to_jsonb(t)" + "".join("-'" + column + "'" for column in output_columns), "")
         actual = recovery.table_fingerprints(lambda db, query: self.sql(query, db), self.env["POSTGRES_DB"], projections=projections)
         expected = dict(pair["tables"])
         if ASYNC_MEDIA_SCHEMA in added:
             table = "model_deployment_async_probe_tasks"
             require(table not in expected and actual.get(table, {}).get("count") == 0,
                     "Media probe tasks exist before admission")
+            del actual[table]
+        if MEDIA_CUSTOMER_SCHEMA in added:
+            table = "async_media_customer_reservations"
+            require(table not in expected and actual.get(table, {}).get("count") == 0,
+                    "Media customer reservations exist before admission")
             del actual[table]
         if CUSTOMER_PRICING_SCHEMA in added:
             for table in CUSTOMER_PRICING_TABLES:

@@ -110,7 +110,7 @@ func (s *Service) CheckReady(ctx context.Context) error {
 		if _, e := observationDescriptors(); e != nil {
 			return e
 		}
-		if head == schemaauthority.MediaChargeSourceHead || head == schemaauthority.NativeInlineJPEGHead || head == schemaauthority.CanonicalMediaJobHead || head == schemaauthority.AsyncMediaProviderTaskHead {
+		if head == schemaauthority.MediaChargeSourceHead || head == schemaauthority.NativeInlineJPEGHead || head == schemaauthority.CanonicalMediaJobHead || head == schemaauthority.AsyncMediaProviderTaskHead || head == schemaauthority.MediaCustomerSettlementHead || head == schemaauthority.MediaSpeechTokenSettlementHead {
 			if _, e := mediaChargeDescriptor(); e != nil {
 				return e
 			}

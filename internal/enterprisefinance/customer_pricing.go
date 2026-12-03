@@ -16,9 +16,10 @@ import (
 const CustomerPricingTierStandard = "standard"
 
 type CustomerPriceEntry struct {
-	PublicModel string            `json:"public_model"`
-	Operation   modeloperation.ID `json:"operation"`
-	Components  []RateComponent   `json:"components"`
+	PublicModel string                   `json:"public_model"`
+	Operation   modeloperation.ID        `json:"operation"`
+	Components  []RateComponent          `json:"components"`
+	Media       *CustomerMediaPriceScope `json:"media,omitempty"`
 }
 
 type CustomerPriceTable struct {
@@ -76,19 +77,32 @@ func normalizeCustomerPriceTable(table CustomerPriceTable) (CustomerPriceTable, 
 	type selector struct {
 		model     string
 		operation modeloperation.ID
+		media     CustomerMediaPriceScope
 	}
 	seen := make(map[selector]struct{}, len(table.Entries))
 	for i := range table.Entries {
 		entry := &table.Entries[i]
 		entry.PublicModel = strings.TrimSpace(entry.PublicModel)
-		key := selector{entry.PublicModel, entry.Operation}
-		if entry.PublicModel == "" || len(entry.PublicModel) > 255 || !customerTokenOperation(entry.Operation) {
+		key := selector{model: entry.PublicModel, operation: entry.Operation}
+		if entry.PublicModel == "" || len(entry.PublicModel) > 255 {
+			return CustomerPriceTable{}, invalid("customer_price_selector")
+		}
+		if entry.Operation == modeloperation.IDMediaJobs {
+			if entry.Media == nil || validateCustomerMediaPrice(*entry.Media, entry.Components) != nil {
+				return CustomerPriceTable{}, invalid("customer_media_price_selector")
+			}
+			key.media = *entry.Media
+		} else if !customerTokenOperation(entry.Operation) || entry.Media != nil {
 			return CustomerPriceTable{}, invalid("customer_price_selector")
 		}
 		if _, exists := seen[key]; exists {
 			return CustomerPriceTable{}, invalid("duplicate_customer_price_selector")
 		}
 		seen[key] = struct{}{}
+		if entry.Media != nil {
+			entry.Components = slices.Clone(entry.Components)
+			continue
+		}
 		if len(entry.Components) != len(requiredRequestMeters) {
 			return CustomerPriceTable{}, invalid("customer_price_four_token_meters")
 		}

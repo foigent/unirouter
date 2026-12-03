@@ -63,7 +63,7 @@ func TestSourceBudgetRestoreRejectsUnprovedLedger(t *testing.T) {
 
 func TestSourceBudgetRestoreRejectsMissingM135ForM136(t *testing.T) {
 	pool, _, org, project := setupContentJournal(t)
-	assertSourceFixtureLedger(t, pool, schemaauthority.AsyncMediaProviderTaskHead)
+	assertSourceFixtureLedger(t, pool, schemaauthority.MediaSpeechTokenSettlementHead)
 	before := budgetCoverageRows(t, pool)
 	readEpoch := func() int64 {
 		var epoch int64

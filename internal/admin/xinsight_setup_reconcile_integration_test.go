@@ -368,7 +368,7 @@ func normalSetupRow(t *testing.T, f normalSetupFixture) (string, string) {
 }
 
 // Every committed original row stays in this comparison. The known migration
-// suffix and observation columns are projected away for the retained M127 fixture.
+// suffix and columns absent from the retained M127 fixture are projected out.
 func normalSetupOriginalTables(t *testing.T, f normalSetupFixture) map[string]string {
 	t.Helper()
 	var names []string
@@ -381,7 +381,9 @@ func normalSetupOriginalTables(t *testing.T, f normalSetupFixture) map[string]st
 			expr += "-'upstream_release_observation'-'upstream_observation_revision'"
 		case "async_media_jobs":
 			expr += "-'single_upstream_attempt'-'canonical_route'-'canonical_dispatch_route'" +
-				"-'provider_task_id'-'provider_task_read_until'-'provider_status_reads'"
+				"-'provider_task_id'-'provider_task_read_until'-'provider_status_reads'-'customer_price_reserved'"
+		case "async_media_charge_facts":
+			expr += "-'settlement_id'"
 		case "model_operation_execution_support_bindings", "model_operation_public_execution_contract_extensions":
 			where = " WHERE NOT (protocol_profile_version='1.0.0' AND (introduced_migration,operation_id,protocol_profile_id) IN (" +
 				"('" + schemaauthority.OpenAIResponsesToolsHead + "','openai.responses.v1','unirouter.openai.responses.text-tools.v3')," +
@@ -418,6 +420,8 @@ func normalSetupOriginalTables(t *testing.T, f normalSetupFixture) map[string]st
 				schemaauthority.NativeInlineJPEGHead,
 				schemaauthority.CanonicalMediaJobHead,
 				schemaauthority.AsyncMediaProviderTaskHead,
+				schemaauthority.MediaCustomerSettlementHead,
+				schemaauthority.MediaSpeechTokenSettlementHead,
 			}, "','") + "')"
 		}
 		var raw string
@@ -431,6 +435,11 @@ func normalSetupOriginalTables(t *testing.T, f normalSetupFixture) map[string]st
 func requireNormalSetupRowsPreservedAcrossCurrentUpgrade(t *testing.T, f normalSetupFixture, before map[string]string) {
 	t.Helper()
 	after := normalSetupOriginalTables(t, f)
+	ledger, err := schemaauthority.ExpectedLedger(testutil.MigrationsDir(t))
+	require.NoError(t, err)
+	var actualLedger []string
+	require.NoError(t, f.pool.QueryRow(t.Context(), `SELECT array_agg(version ORDER BY version) FROM schema_migrations`).Scan(&actualLedger))
+	require.Equal(t, ledger, actualLedger, "upgrade must record the exact artifact ledger")
 	var support, extensions int
 	require.NoError(t, f.pool.QueryRow(t.Context(), `
 		WITH new(migration,operation_id,public_path,profile_id,executor,delivery) AS (VALUES
@@ -449,7 +458,7 @@ func requireNormalSetupRowsPreservedAcrossCurrentUpgrade(t *testing.T, f normalS
 	require.Equal(t, 3, support)
 	require.Equal(t, 3, extensions)
 	empty := fmt.Sprintf("%x", sha256.Sum256([]byte("[]")))
-	for _, table := range []string{"customer_price_table_versions", "customer_price_binding_versions", "customer_charge_quote_receipts", "model_deployment_async_probe_tasks"} {
+	for _, table := range []string{"customer_price_table_versions", "customer_price_binding_versions", "customer_charge_quote_receipts", "model_deployment_async_probe_tasks", "async_media_customer_reservations"} {
 		require.NotContains(t, before, table)
 		require.Equal(t, empty, after[table], "upgrade must add the new table empty: %s", table)
 		delete(after, table)

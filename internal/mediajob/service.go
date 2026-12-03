@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/uniroute/unirouter/internal/endpointprotocol"
+	"github.com/uniroute/unirouter/internal/enterprisefinance"
 	"github.com/uniroute/unirouter/internal/limitpolicy"
 )
 
@@ -207,7 +208,8 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (CreateResult, 
 		s.cancelRateReservation(ctx, rateReservation)
 		return CreateResult{}, err
 	}
-	now := s.now().UTC()
+	// Pricing admission and the persisted job use PostgreSQL's microsecond precision.
+	now := s.now().UTC().Truncate(time.Microsecond)
 	operation := request.Operation
 	if operation == "" {
 		operation = OperationTextToImage
@@ -256,8 +258,13 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (CreateResult, 
 			s.cancelRateReservation(ctx, rateReservation)
 			return CreateResult{}, routeErr
 		}
-		record.Job.ProfileID = plan.Definition.Profile().ProtocolProfile
+		profile := plan.Definition.Profile()
+		record.Job.ProfileID = profile.ProtocolProfile
 		record.Job.CanonicalRoute = route.PublicEvidence
+		if scope, ok := enterprisefinance.MediaPriceInput(operation, profile.ProtocolProfile, profile.ProtocolProfileVersion,
+			route.UpstreamModel, profile.Region, route.Provider, route.BaseURL); ok {
+			record.customerPriceScope = &scope
+		}
 	}
 	job, reused, err := s.store.CreateOrGet(ctx, record)
 	if err != nil {

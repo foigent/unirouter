@@ -23,6 +23,7 @@ func firstCustomerBootstrapOnlyTables() []string {
 		"execution_source_content_operations",
 		"execution_source_content_scopes",
 		"model_deployment_async_probe_tasks",
+		"async_media_customer_reservations",
 		"xinsight_connector_credential_operations", "xinsight_communication_policies", "xinsight_communication_runs",
 		"xinsight_receiver_adoptions",
 		"xinsight_machine_credentials",

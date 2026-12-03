@@ -293,6 +293,9 @@ func main() {
 		log.Fatalf("Failed to initialize async-media store: %v", err)
 	}
 	mediaStore.SetCanonicalRoutes(mediaRoutes)
+	if cfg.BillingMode == billing.BillingModePrepaidEnforced {
+		mediaStore.EnableCustomerCashPricing()
+	}
 	if cfg.AsyncMediaEnabled {
 		if err := mediaStore.CheckWorkerAuthority(context.Background()); err != nil {
 			log.Fatalf("Async-media worker authority preflight refused: %v", err)

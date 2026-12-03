@@ -587,6 +587,8 @@ func Validate(plan Plan) error {
 
 func ClassifyTable(name string) (scope, action, reason string) {
 	switch name {
+	case "async_media_customer_reservations":
+		return ScopeReviewRequired, ActionPreserveAll, "media customer reservations and settlements must be preserved with wallet and transaction evidence"
 	case "model_deployment_async_probe_tasks":
 		return ScopeReviewRequired, ActionPreserveAll, "retained provider probe tasks require a separately reviewed reset lifecycle"
 	case "execution_content_streams", "execution_source_content_scopes",
