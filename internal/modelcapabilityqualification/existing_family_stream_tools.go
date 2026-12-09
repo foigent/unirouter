@@ -83,6 +83,12 @@ func BuildExistingFamilyStreamFunctionToolsProbeRequest(b Binding) ([]byte, erro
 	if b.ProbeContractID == DeepSeekProviderCompletionProbeContractID {
 		payload[protocol.OutputLimitField] = 2048
 	}
+	// The M3.1 wire format places thinking in reasoning_content. Request
+	// that documented format explicitly, matching the exact response validator.
+	if b.ProbeContractID == MiniMaxM3StreamFunctionToolsProbeContractID &&
+		b.ProbeContractVersion == MiniMaxM31StreamFunctionToolsProbeVersion && reasoning.SplitOutputRequired {
+		payload[reasoning.SplitOutputField] = true
+	}
 	if control := reasoning.ToggleControl; control.Field != "" {
 		if control.Field == "thinking" {
 			// The existing Chat contract carries this control in thinking.type;

@@ -1083,3 +1083,63 @@ func TestDeepSeekJPEGDispatchUsesVersionedLimitAndKeepsOnlyVerifiedUsage(t *test
 		})
 	}
 }
+
+func TestDec08MiniMaxM31DefaultReasoningExactActualSend(t *testing.T) {
+	raw, err := os.ReadFile("../../capability-bundles/minimax-m31-bounded-inline-video.json")
+	require.NoError(t, err)
+	bundle, err := publication.DecodeBundleV2(raw)
+	require.NoError(t, err)
+	require.Len(t, bundle.Definitions, 1)
+	definition, err := modelprofile.DecodeDefinition(bundle.Definitions[0])
+	require.NoError(t, err)
+	key := []byte("0123456789abcdef01234567")
+	encrypted, err := auth.EncryptKey([]byte("fixture-only"), key)
+	require.NoError(t, err)
+	sent := 0
+	for _, b := range bundle.BindingDelta {
+		if b.CapabilityID != modelprofile.CapabilityReasoning {
+			continue
+		}
+		binding, err := modelcapabilityqualification.BindDefinition(modelcapabilityqualification.Binding{
+			OperationID: b.OperationID, CapabilityID: b.CapabilityID, ExecutionProfileID: b.ExecutionProfileID, ExecutionProfileVersion: b.ExecutionProfileVersion,
+			ProtocolProfileID: b.ProtocolProfileID, ProtocolProfileVersion: b.ProtocolProfileVersion, ProbeContractID: b.ProbeContractID,
+			ProbeContractVersion: b.ProbeContractVersion, ExpectedProvider: b.ExpectedProvider, ExpectedUpstreamModel: b.ExpectedUpstreamModel, PublicPath: b.PublicPath,
+		}, definition)
+		require.NoError(t, err)
+		h := NewHandler(nil, "fixture-jwt", key, nil)
+		h.SetModelDeploymentProbeHTTPDoer(canonicalOperationProbeDoerFunc(func(req *http.Request) (*http.Response, error) {
+			sent++
+			require.Equal(t, "https://api.minimax.cn/v1/chat/completions", req.URL.String())
+			require.Equal(t, http.MethodPost, req.Method)
+			var wire map[string]any
+			require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
+			require.Equal(t, "MiniMax-M3.1-Flash", wire["model"])
+			require.Equal(t, true, wire["reasoning_split"])
+			require.EqualValues(t, 1024, wire["max_completion_tokens"])
+			require.NotContains(t, wire, "tool_choice")
+			stream := strings.Join([]string{
+				`data: {"id":"masked-m31","object":"chat.completion.chunk","created":1,"model":"MiniMax-M3.1-Flash","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"synthetic only"},"finish_reason":null}]}`,
+				`data: {"id":"masked-m31","object":"chat.completion.chunk","created":1,"model":"MiniMax-M3.1-Flash","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function","id":"call_fixture","function":{"name":"unirouter_probe_echo","arguments":"{\"value\":\"UNIROUTER_TOOL_PROBE_OK\"}"}}]},"finish_reason":null}]}`,
+				`data: {"id":"masked-m31","object":"chat.completion.chunk","created":1,"model":"MiniMax-M3.1-Flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+				`data: {"id":"masked-m31","object":"chat.completion.chunk","created":1,"model":"MiniMax-M3.1-Flash","choices":[],"usage":{"prompt_tokens":467,"completion_tokens":49,"total_tokens":516}}`,
+				`data: [DONE]`,
+			}, "\n\n") + "\n\n"
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(stream))}, nil
+		}))
+		out := h.executeModelCapabilityProbe(context.Background(), modelCapabilitySnapshot{
+			Definition: definition, DataBinding: binding, Provider: b.ExpectedProvider, BaseURL: "https://api.minimax.cn/v1",
+			AdapterType: adapters.TypeOpenAICompatible, AdapterConfig: json.RawMessage(`{"endpoint_path_mode":"canonical_v1"}`),
+			OperationID: b.OperationID, CapabilityID: b.CapabilityID, UpstreamModel: b.ExpectedUpstreamModel,
+			ExecutionProfileID: b.ExecutionProfileID, ExecutionProfileVersion: b.ExecutionProfileVersion,
+			ProtocolProfileID: b.ProtocolProfileID, ProtocolProfileVersion: b.ProtocolProfileVersion,
+			ProbeContractID: b.ProbeContractID, ProbeContractVersion: b.ProbeContractVersion, ExpectedProvider: b.ExpectedProvider,
+			ExpectedUpstreamModel: b.ExpectedUpstreamModel, PublicPath: b.PublicPath, EncryptedSecret: encrypted,
+		}, "fixture-m31-native-wire")
+		require.True(t, out.ProviderSuccess)
+		require.True(t, out.ContractSuccess)
+		require.True(t, out.ReasoningObserved)
+		require.True(t, out.ToolCallObserved)
+		require.EqualValues(t, 516, out.TotalTokens)
+	}
+	require.Equal(t, 1, sent)
+}

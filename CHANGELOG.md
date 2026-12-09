@@ -4,6 +4,13 @@ All product releases follow Semantic Versioning (`MAJOR.MINOR.PATCH`). Deploymen
 artifacts additionally retain an immutable runtime version and exact Git commit;
 those build identities do not replace the product version.
 
+## [1.17.6] - 2026-12-08
+
+- Request MiniMax M3.1 split reasoning explicitly during streamed tool
+  qualification.
+- Send the validated single PNG as a typed data URI for GLM OCR and record a
+  fixed managed Probe diagnostic for the documented invalid-parameters code.
+
 ## [1.17.5] - 2026-12-03
 
 - Support MiniMax China H3 Highspeed and Lite 768p four-second text video as

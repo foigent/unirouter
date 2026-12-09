@@ -36,18 +36,56 @@ interface WalletInfo {
   org_name: string;
 }
 
+interface WalletTransaction {
+  id: number;
+  type: string;
+  amount_micros: string;
+  description: string;
+  created_at: string;
+}
+
 const transactionTypeLabels: Record<string, string> = {
   topup: '现金入账',
   adjust: '现金调整',
   grant: '赠送额度',
+  freeze: '请求冻结',
   reserve: '请求冻结',
-  settle: '请求结算',
+  settle: '客户扣费',
   cancel: '冻结释放',
 };
 
+function transactionTypeLabel(row: WalletTransaction) {
+  if (row.type === 'adjust') {
+    const amount = parseMicros(row.amount_micros || '0');
+    if (amount > 0n) return t("现金调增");
+    if (amount < 0n) return t("现金调减");
+  }
+  return labelFor(transactionTypeLabels, row.type) || '-';
+}
+
+function transactionAmountTone(type: string, amount: bigint) {
+  if (amount === 0n) return 'default';
+  switch (type) {
+    case 'settle':
+      return amount > 0n ? 'cost' : 'default';
+    case 'freeze':
+    case 'reserve':
+      return 'warning';
+    case 'topup':
+    case 'adjust':
+    case 'grant':
+    case 'cancel':
+    case 'reconcile_refund':
+    case 'reconcile_subsidy':
+      return amount < 0n ? 'cost' : 'income';
+    default:
+      return 'default';
+  }
+}
+
 export function WalletTransactionsPanel({ orgId, canExport }: { orgId?: number; canExport: boolean }) {
   useI18n();
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<WalletTransaction[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -96,10 +134,13 @@ export function WalletTransactionsPanel({ orgId, canExport }: { orgId?: number; 
 
   const columns = [
     { title: t("流水 ID"), dataIndex: 'id', width: 90 },
-    { title: t("业务类型"), dataIndex: 'type', render: (value: string) => labelFor(transactionTypeLabels, value) || '-' },
+    { title: t("业务类型"), dataIndex: 'type', render: (_value: string, row: WalletTransaction) => transactionTypeLabel(row) },
     {
-      title: t("变动金额"), dataIndex: 'amount_micros',
-      render: (value: string) => <MoneyText micros={value || '0'} tone={parseMicros(value || '0') < 0 ? 'cost' : 'income'} />,
+      title: t("记录金额"), dataIndex: 'amount_micros',
+      render: (value: string, row: WalletTransaction) => {
+        const amount = parseMicros(value || '0');
+        return <MoneyText micros={amount} tone={transactionAmountTone(row.type, amount)} />;
+      },
     },
     { title: t("说明"), dataIndex: 'description', render: (value: string) => value || '-' },
     { title: t("发生时间"), dataIndex: 'created_at', render: (value: string) => formatDateTime(value) },
@@ -108,7 +149,7 @@ export function WalletTransactionsPanel({ orgId, canExport }: { orgId?: number; 
   return (
     <Surface
       title={t("资金流水")}
-      description={t("现金、赠送额度和请求结算统一记录在这里；金额为正表示增加，负数表示扣减或占用。")}
+      description={t("客户扣费显示已结算费用。现金调增、调减、冻结和释放各显示对应的记录金额。")}
       actions={canExport ? <Button icon={<IconDownload />} onClick={exportCSV}>{t("导出 CSV")}</Button> : undefined}
     >
       <PagedTable

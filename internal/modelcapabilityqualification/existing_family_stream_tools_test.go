@@ -2,10 +2,12 @@ package modelcapabilityqualification
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	publication "github.com/uniroute/unirouter/internal/modelcapabilitypublication"
 	"github.com/uniroute/unirouter/internal/modelprofile"
 )
 
@@ -94,4 +96,73 @@ func TestExistingFamilyDataProbeCompositions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMiniMaxM31FlashProbeRequestsAndRequiresSplitReasoning(t *testing.T) {
+	raw, err := os.ReadFile("../../capability-bundles/minimax-m31-bounded-inline-video.json")
+	require.NoError(t, err)
+	bundle, err := publication.DecodeBundleV2(raw)
+	require.NoError(t, err)
+	require.Len(t, bundle.Definitions, 1)
+	definition, err := modelprofile.DecodeDefinition(bundle.Definitions[0])
+	require.NoError(t, err)
+	profile := definition.Profile()
+	require.Equal(t, "MiniMax-M3.1-Flash", profile.UpstreamModelIDs[0])
+	var binding Binding
+	for _, row := range bundle.BindingDelta {
+		if row.CapabilityID == modelprofile.CapabilityReasoning {
+			binding, err = BindDefinition(Binding{
+				CapabilityID: row.CapabilityID, OperationID: row.OperationID,
+				ExecutionProfileID: row.ExecutionProfileID, ExecutionProfileVersion: row.ExecutionProfileVersion,
+				ProtocolProfileID: row.ProtocolProfileID, ProtocolProfileVersion: row.ProtocolProfileVersion,
+				ExpectedProvider: row.ExpectedProvider, ExpectedUpstreamModel: row.ExpectedUpstreamModel, PublicPath: row.PublicPath,
+				ProbeContractID: row.ProbeContractID, ProbeContractVersion: row.ProbeContractVersion,
+			}, definition)
+			require.NoError(t, err)
+			break
+		}
+	}
+	require.Equal(t, MiniMaxM31StreamFunctionToolsProbeVersion, binding.ProbeContractVersion)
+	request, err := BuildOpenAIChatFunctionToolsProbeRequest(binding)
+	require.NoError(t, err)
+	var input map[string]interface{}
+	require.NoError(t, json.Unmarshal(request, &input))
+	require.Equal(t, true, input["reasoning_split"])
+	require.EqualValues(t, 1024, input["max_completion_tokens"])
+	require.NotContains(t, input, "tool_choice")
+
+	chunk := func(choices []map[string]interface{}, usage map[string]interface{}) string {
+		msg := map[string]interface{}{
+			"id": "fixture-only", "object": "chat.completion.chunk", "created": 1,
+			"model": binding.ExpectedUpstreamModel, "choices": choices,
+		}
+		if usage != nil {
+			msg["usage"] = usage
+		}
+		wire, err := json.Marshal(msg)
+		require.NoError(t, err)
+		return "data: " + string(wire) + "\n\n"
+	}
+	choice := func(delta map[string]interface{}, finish interface{}) []map[string]interface{} {
+		return []map[string]interface{}{{"index": 0, "delta": delta, "finish_reason": finish}}
+	}
+	first := chunk(choice(map[string]interface{}{"role": "assistant"}, nil), nil)
+	call := chunk(choice(map[string]interface{}{"tool_calls": []map[string]interface{}{
+		{"index": 0, "id": "call_fixture", "type": "function", "function": map[string]string{
+			"name": "unirouter_probe_echo", "arguments": `{"value":"UNIROUTER_TOOL_PROBE_OK"}`,
+		}},
+	}}, nil), nil)
+	terminal := chunk(choice(map[string]interface{}{}, "tool_calls"), nil)
+	usage := chunk([]map[string]interface{}{}, map[string]interface{}{"prompt_tokens": 467, "completion_tokens": 49, "total_tokens": 516})
+	end := call + terminal + usage + "data: [DONE]\n\n"
+	without, err := ValidateOpenAIChatStreamFunctionToolsForBinding(binding, "text/event-stream", strings.NewReader(first+end))
+	require.Equal(t, "reasoning", OpenAIChatFunctionToolsErrorCode(err))
+	require.True(t, without.ToolCallObserved)
+	require.EqualValues(t, 516, without.TotalTokens)
+	with, err := ValidateOpenAIChatStreamFunctionToolsForBinding(binding, "text/event-stream", strings.NewReader(
+		first+chunk(choice(map[string]interface{}{"reasoning_content": "fixture split reasoning"}, nil), nil)+end))
+	require.NoError(t, err)
+	require.True(t, with.ToolCallObserved)
+	require.True(t, with.ReasoningObserved)
+	require.EqualValues(t, 516, with.TotalTokens)
 }

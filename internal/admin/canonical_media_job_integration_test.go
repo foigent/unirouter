@@ -417,6 +417,7 @@ VALUES($1,$2,$3,$4,'serving','receiving',clock_timestamp()+interval '1 hour')`, 
 	h.asyncMediaProbeNow = func() time.Time { return time.Now().Add(probeClock) }
 	interruptProbeRead := isVideo
 	wrongSpeechAnswer := false
+	var glmProbeFailure string
 	h.SetModelDeploymentProbeHTTPDoer(canonicalOperationProbeDoerFunc(func(req *http.Request) (*http.Response, error) {
 		if hasRemoteSyncAsset && req.Method == http.MethodGet {
 			require.Equal(t, providerAsset, req.URL.String())
@@ -443,6 +444,11 @@ VALUES($1,$2,$3,$4,'serving','receiving',clock_timestamp()+interval '1 hour')`, 
 		if isOCR {
 			pngBytes, err := readOCRFixtureInput(req, isGLMOCR)
 			require.NoError(t, err)
+			if glmProbeFailure != "" {
+				response := nativeClientToolHTTPResponse(glmProbeFailure)
+				response.StatusCode = http.StatusBadRequest
+				return response, nil
+			}
 			code, err := recoverOCRGlyphFixture(pngBytes)
 			require.NoError(t, err)
 			return nativeClientToolHTTPResponse(ocrFixtureResult(code, isGLMOCR)), nil
@@ -604,6 +610,25 @@ VALUES($1,$2,$3,$4,'serving','receiving',clock_timestamp()+interval '1 hour')`, 
 		wrongSpeechAnswer = false
 		expectedProbeCalls++
 	}
+	if isGLMOCR {
+		for _, bad := range []struct{ wire, reason string }{
+			{`{"error":{"code":"1210","message":"synthetic-sensitive-response"}}`, "glm_ocr_invalid_parameters"},
+			{`{"error":{"code":"1210","code":"1210","message":"synthetic-sensitive-response"}}`, "provider_http_error"},
+			{`{"error":{"code":"9999","message":"synthetic-sensitive-response"}}`, "provider_http_error"},
+		} {
+			glmProbeFailure = bad.wire
+			refused := serveProbe()
+			require.False(t, refused.Success)
+			require.False(t, refused.OperationAdvanced)
+			require.Equal(t, bad.reason, refused.ReasonCode)
+			redacted, err := json.Marshal(refused)
+			require.NoError(t, err)
+			require.NotContains(t, string(redacted), "synthetic-sensitive-response")
+			expectedProbeCalls++
+		}
+		glmProbeFailure = ""
+	}
+
 	probe := serveProbe()
 	if expireProbe {
 		return
@@ -1521,7 +1546,7 @@ func readOCRFixtureInput(req *http.Request, glm bool) ([]byte, error) {
 			wire.Crop == nil || *wire.Crop || wire.Layout == nil || *wire.Layout {
 			return nil, errors.New("invalid original GLM OCR envelope")
 		}
-		return base64.StdEncoding.Strict().DecodeString(wire.File)
+		return endpointprotocol.DecodeOCRInputPNG(wire.File)
 	}
 	mimeType, params, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
 	if err != nil || mimeType != "multipart/form-data" {

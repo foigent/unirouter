@@ -552,11 +552,11 @@
       "profile_id": "unirouter.glm.ocr.layout.v1",
       "profile_version": "1.0.0",
       "runtime_state": "repository_local_async_media_v1",
-      "manifest_sha256": "sha256:8aaa6ac92852f01295ff81282cdb20d81b7d6b19e0a62da659dc3f4fc92c1242",
+      "manifest_sha256": "sha256:aeed800fe26f0e1afa9c5c966456ebffb752cc4f6cf0141cd6cbceef73b45706",
       "fixtures": [
         {
           "fixture_id": "glm-ocr-v1",
-          "sha256": "sha256:47aa5ccb1ba942fa2c5a22c2170cdd740df3bd95bf46e58e1160d2905095f649"
+          "sha256": "sha256:9981c7c5a630986036f4622806edfbbb733d694b32ffd1081bc578e0e6e0e3ed"
         }
       ],
       "cases": [
