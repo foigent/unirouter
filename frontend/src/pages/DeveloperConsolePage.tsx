@@ -149,7 +149,7 @@ function RecordedCharge({ micros, pricingVersion, strong, labeled }: {
       {labeled && <Text type="tertiary" size="small">{t("已记录扣费")}</Text>}
       {amount === undefined
         ? <Text type="tertiary">{t("扣费金额不可用")}</Text>
-        : <MoneyText micros={amount} precision={6} tone="cost" strong={strong} />}
+        : <MoneyText micros={amount} displayInCents tone="cost" strong={strong} />}
       {isUnpricedObservation(pricingVersion) && <Text size="small" type="tertiary">{t("未定价 · 成本观察")}</Text>}
     </div>
   );

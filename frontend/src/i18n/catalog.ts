@@ -10,6 +10,8 @@ import type { readinessMessages } from './readiness';
 import type { upstreamReleaseMessages } from './upstreamRelease';
 
 export const messages = {
+  "低于 ¥0.01": "Less than ¥0.01",
+  "负向金额不足 ¥0.01": "Negative amount under ¥0.01",
   "所选时段暂无请求与费用": "No requests or costs in this period",
   "可调整时间范围查看历史；当前部署可用状态与近期请求仍独立展示。": "Adjust the period to explore history. Current deployment availability and recent requests are shown independently.",
   "查看模型接入": "View model connections",

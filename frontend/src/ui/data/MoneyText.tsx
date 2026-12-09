@@ -1,10 +1,12 @@
 import { Typography } from '@douyinfe/semi-ui';
+import { translate as t } from '../../i18n';
 
 const { Text } = Typography;
 
 interface MoneyTextProps {
 	micros: string | bigint;
   precision?: number;
+  displayInCents?: boolean;
   strong?: boolean;
   tone?: 'default' | 'cost' | 'income' | 'warning';
 }
@@ -40,6 +42,13 @@ export function formatMoney(micros: string | bigint, precision?: number) {
 	return `¥${sign}${rendered}`;
 }
 
+export function formatMoneyToCents(micros: string | bigint) {
+	const amount = parseMicros(micros);
+	if (amount > 0n && amount < 10_000n) return t("低于 ¥0.01");
+	if (amount < 0n && amount > -10_000n) return t("负向金额不足 ¥0.01");
+	return formatMoney(amount, 2);
+}
+
 export function microsRatio(numerator: string | bigint, denominator: string | bigint): number {
 	const top = parseMicros(numerator);
 	const bottom = parseMicros(denominator);
@@ -52,10 +61,10 @@ export function microsToChartYuan(micros: string | bigint): number {
 	return Number(value / 1_000_000n) + Number(value % 1_000_000n) / 1_000_000;
 }
 
-export default function MoneyText({ micros, precision, strong = false, tone = 'default' }: MoneyTextProps) {
+export default function MoneyText({ micros, precision, displayInCents = false, strong = false, tone = 'default' }: MoneyTextProps) {
   return (
     <Text strong={strong} className={`ur-money ur-money-${tone}`}>
-			{formatMoney(micros, precision)}
+			{displayInCents ? formatMoneyToCents(micros) : formatMoney(micros, precision)}
     </Text>
   );
 }

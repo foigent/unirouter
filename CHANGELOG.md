@@ -4,6 +4,12 @@ All product releases follow Semantic Versioning (`MAJOR.MINOR.PATCH`). Deploymen
 artifacts additionally retain an immutable runtime version and exact Git commit;
 those build identities do not replace the product version.
 
+## [1.17.7] - 2026-12-09
+
+### Fixed
+
+- Show CNY customer charges in yuan and cents on the project console, media jobs, and wallet. Preserve explicit zero, positive amounts below one cent, and unavailable charges.
+
 ## [1.17.6] - 2026-12-08
 
 - Request MiniMax M3.1 split reasoning explicitly during streamed tool

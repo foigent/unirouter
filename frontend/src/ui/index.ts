@@ -3,7 +3,7 @@ export { default as ExactTokenCountInput } from './form/ExactTokenCountInput';
 export { formatExactTokenCount, MAX_EXACT_TOKEN_COUNT, parseExactTokenCount } from './form/ExactTokenCountInput';
 export { default as LatencyText } from './data/LatencyText';
 export { default as MetricTile } from './layout/MetricTile';
-export { default as MoneyText, formatMoney, parseMicros, microsRatio, microsToChartYuan } from './data/MoneyText';
+export { default as MoneyText, formatMoney, formatMoneyToCents, parseMicros, microsRatio, microsToChartYuan } from './data/MoneyText';
 export { default as PageHeader } from './layout/PageHeader';
 export { default as PagedTable } from './data/PagedTable';
 export { default as PasswordField } from './form/PasswordField';

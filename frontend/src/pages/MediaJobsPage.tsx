@@ -644,7 +644,7 @@ export default function MediaJobsPage() {
                         { key: t("计价状态"), value: t(pricingStatus) },
                         ...(settledAmount === undefined ? [] : [{
                           key: t("客户扣费"),
-                          value: <><MoneyText micros={settledAmount} tone="cost" /> CNY</>,
+                          value: <><MoneyText micros={settledAmount} displayInCents tone="cost" /> CNY</>,
                         }]),
                         { key: t("事实依据"), value: t(chargeFact.trigger === 'provider_terminal_success_and_output_persisted'
                           ? '供应商终态成功且输出已保存' : '事实依据未确认') },

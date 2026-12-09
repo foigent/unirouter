@@ -5,7 +5,7 @@ import { Banner, Typography, Tag, Progress, Button, Modal, Input, Space, Tabs } 
 import { Toast } from '@douyinfe/semi-ui';
 import { IconBell, IconCoinMoney, IconDownload, IconGift, IconLock, IconRefresh } from '@douyinfe/semi-icons';
 import { api } from '../api/client';
-import { EmptyState, MetricTile, MoneyText, PagedTable, PageHeader, Surface, formatMoney, microsRatio, parseMicros } from '../ui';
+import { EmptyState, MetricTile, MoneyText, PagedTable, PageHeader, Surface, formatMoneyToCents, microsRatio, parseMicros } from '../ui';
 import { formatDateTime } from '../utils/formatDate';
 import { GrantCreditsPanel } from './GrantsPage';
 import { isBillingRole, isPlatformAdminRole, organizationRoleForUser } from '../navigation';
@@ -139,7 +139,7 @@ export function WalletTransactionsPanel({ orgId, canExport }: { orgId?: number; 
       title: t("记录金额"), dataIndex: 'amount_micros',
       render: (value: string, row: WalletTransaction) => {
         const amount = parseMicros(value || '0');
-        return <MoneyText micros={amount} tone={transactionAmountTone(row.type, amount)} />;
+        return <MoneyText micros={amount} displayInCents tone={transactionAmountTone(row.type, amount)} />;
       },
     },
     { title: t("说明"), dataIndex: 'description', render: (value: string) => value || '-' },
@@ -388,18 +388,18 @@ export default function WalletPage() {
             />
           ) : null}
           <div className="ur-kpi-grid">
-            <MetricTile label={t("结算现金余额")} value={<MoneyText micros={wallet.balance_micros} strong tone="income" />} tone="blue" icon={<IconCoinMoney />} />
-            <MetricTile label={t("兼容赠送额度")} value={<MoneyText micros={wallet.granted_balance_micros} strong tone="income" />} tone="green" icon={<IconGift />} />
-            <MetricTile label={t("请求预留")} value={<MoneyText micros={wallet.frozen_micros} strong tone="warning" />} tone="amber" icon={<IconLock />} />
-            <MetricTile label={t("累计客户结算")} value={<MoneyText micros={wallet.total_spent_micros} strong tone="cost" />} tone="blue" icon={<IconCoinMoney />} />
-            <MetricTile label={t("结算告警阈值")} value={<MoneyText micros={wallet.threshold_micros} strong />} tone="violet" icon={<IconBell />} />
+            <MetricTile label={t("结算现金余额")} value={<MoneyText micros={wallet.balance_micros} displayInCents strong tone="income" />} tone="blue" icon={<IconCoinMoney />} />
+            <MetricTile label={t("兼容赠送额度")} value={<MoneyText micros={wallet.granted_balance_micros} displayInCents strong tone="income" />} tone="green" icon={<IconGift />} />
+            <MetricTile label={t("请求预留")} value={<MoneyText micros={wallet.frozen_micros} displayInCents strong tone="warning" />} tone="amber" icon={<IconLock />} />
+            <MetricTile label={t("累计客户结算")} value={<MoneyText micros={wallet.total_spent_micros} displayInCents strong tone="cost" />} tone="blue" icon={<IconCoinMoney />} />
+            <MetricTile label={t("结算告警阈值")} value={<MoneyText micros={wallet.threshold_micros} displayInCents strong />} tone="violet" icon={<IconBell />} />
           </div>
 
           <Surface title={t("请求级结算占用")} description={t("可用金额已经扣除了请求预留；预留金额只表示尚未完成结算的占用，不会再次从可用余额扣减。")}>
             <div className="ur-wallet-budget">
               <Progress percent={usagePct} stroke={barColor} showInfo={false} />
               <Text className="ur-budget-caption">
-                {usagePct.toFixed(1)}{t("% 冻结中 / 管理资金:")} {formatMoney(managedTotal)}  {t("/ 冻结中:")} {formatMoney(held)}  {t("/ 当前可用:")} {formatMoney(available)}
+                {usagePct.toFixed(1)}{t("% 冻结中 / 管理资金:")} {formatMoneyToCents(managedTotal)}  {t("/ 冻结中:")} {formatMoneyToCents(held)}  {t("/ 当前可用:")} {formatMoneyToCents(available)}
               </Text>
             </div>
           </Surface>
