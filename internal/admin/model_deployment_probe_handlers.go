@@ -771,7 +771,7 @@ func (h *Handler) executeEndpointProtocolOperationProbe(
 	parsed, parseErr := profile.ParseResponse(probeCtx, binding, response.StatusCode, responseBody)
 	if parseErr != nil {
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			outcome.ReasonCode = "provider_http_error"
+			outcome.ReasonCode = endpointProtocolProviderError(spec.ProfileID, response.StatusCode, responseBody)
 		} else {
 			outcome.ReasonCode = "provider_response_invalid"
 		}
@@ -820,6 +820,22 @@ func (h *Handler) executeEndpointProtocolOperationProbe(
 	outcome.OutputCount = parsed.OutputCount
 	outcome.Units = append([]endpointprotocol.UnitObservation(nil), parsed.Units...)
 	return outcome
+}
+
+// An upstream diagnostic may contain customer data. Keep only the fixed
+// code from GLM's documented error envelope for this exact operation.
+func endpointProtocolProviderError(profileID string, status int, body []byte) string {
+	if profileID == endpointprotocol.ProfileGLMOCR && status == http.StatusBadRequest && strictjson.Validate(body) == nil {
+		var failure struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(body, &failure) == nil && failure.Error.Code == "1210" {
+			return "glm_ocr_invalid_parameters"
+		}
+	}
+	return "provider_http_error"
 }
 
 func (h *Handler) canonicalOperationProbeDoer() modelDeploymentProbeHTTPDoer {

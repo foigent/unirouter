@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { setLocale } from '../../i18n';
 import WalletPage, { parseYuanToCents, WalletTransactionsPanel } from '../WalletPage';
 import { useAuthStore } from '../../store/auth';
 import { yuanToMicrosString } from '../EnterpriseFinanceWorkspaces';
@@ -256,6 +257,46 @@ describe('WalletPage', () => {
     expect(yuanToMicrosString('9007199254740993.000001')).toBe('9007199254740993000001');
     expect(yuanToMicrosString('1.1234567')).toBeNull();
     expect(yuanToMicrosString('01.00')).toBeNull();
+  });
+
+  it('shows recorded amounts by transaction type in Chinese and English', async () => {
+    const cases = [
+      ['settle', '180000', '客户扣费', 'Customer charge', '¥0.18', 'cost'],
+      ['settle', '0', '客户扣费', 'Customer charge', '¥0.00', 'default'],
+      ['adjust', '200000', '现金调增', 'Cash balance increase', '¥0.20', 'income'],
+      ['adjust', '-70000', '现金调减', 'Cash balance decrease', '¥-0.07', 'cost'],
+      ['adjust', '0', '现金调整', 'Cash adjustment', '¥0.00', 'default'],
+      ['freeze', '100000', '请求冻结', 'Request reservation', '¥0.10', 'warning'],
+      ['reserve', '100000', '请求冻结', 'Request reservation', '¥0.10', 'warning'],
+      ['cancel', '100000', '冻结释放', 'Reservation release', '¥0.10', 'income'],
+      ['topup', '300000', '现金入账', 'Cash credit', '¥0.30', 'income'],
+      ['grant', '400000', '赠送额度', 'Promotional credit', '¥0.40', 'income'],
+      ['other_event', '1', 'other_event', 'other_event', '¥0.000001', 'default'],
+    ];
+    mockGetWalletTransactions.mockResolvedValue({
+      data: cases.map(([type, amount_micros], index) => ({
+        id: index + 100, type, amount_micros, description: `transaction ${index}`, created_at: '2026-12-08T07:48:34Z',
+      })),
+      total: cases.length,
+    });
+
+    render(<WalletTransactionsPanel orgId={22} canExport={false} />);
+    await screen.findByText('transaction 0');
+    expect(screen.getByRole('columnheader', { name: '记录金额' })).toBeTruthy();
+    const rows = cases.map(([_type, _amount, zh, _en, display, tone], index) => {
+      const row = screen.getByText(`transaction ${index}`).closest('tr');
+      expect(row).toHaveTextContent(zh);
+      expect(row?.querySelector(`.ur-money-${tone}`)).toHaveTextContent(display);
+      return row;
+    });
+
+    try {
+      act(() => setLocale('en-US'));
+      expect(screen.getByRole('columnheader', { name: 'Recorded amount' })).toBeTruthy();
+      cases.forEach(([_type, _amount, _zh, en], index) => expect(rows[index]).toHaveTextContent(en));
+    } finally {
+      act(() => setLocale('zh-CN'));
+    }
   });
 
   it('clears prior transaction rows while a new organization scope is loading', async () => {

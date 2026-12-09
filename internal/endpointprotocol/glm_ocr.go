@@ -2,7 +2,6 @@ package endpointprotocol
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -40,12 +39,11 @@ func (p glmOCRProfile) BuildRequest(ctx context.Context, input BuildInput) (*htt
 	if r.Prompt != "" {
 		return nil, nil, protocolError(ErrInvalidRequest, "ocr_request_invalid")
 	}
-	png, err := DecodeOCRInputPNG(r.InputMedia)
-	if err != nil {
+	if _, err := DecodeOCRInputPNG(r.InputMedia); err != nil {
 		return nil, nil, err
 	}
 	wire, err := json.Marshal(map[string]any{
-		"model": GLMOCR, "file": base64.StdEncoding.EncodeToString(png), "return_crop_images": false, "need_layout_visualization": false,
+		"model": GLMOCR, "file": r.InputMedia, "return_crop_images": false, "need_layout_visualization": false,
 	})
 	if err != nil {
 		return nil, nil, protocolError(ErrInvalidRequest, "request_encoding_failed")
