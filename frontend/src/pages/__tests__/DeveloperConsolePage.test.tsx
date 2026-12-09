@@ -191,8 +191,9 @@ describe('DeveloperConsolePage', () => {
     const invalidVersion = { ...unpriced, id: 32, request_id: 'req-invalid-version', pricing_version: 'uo1_incomplete' };
     const configured = { ...invalidVersion, id: 33, request_id: 'req-configured-zero', pricing_version: 'configured-version' };
     const malformedAmount = { ...configured, id: 34, request_id: 'req-malformed-charge', cost_micros: 'bad' };
+    const subCent = { ...configured, id: 35, request_id: 'req-sub-cent', cost_micros: '1200' };
     mockGetLogs.mockImplementation((_page, _size, filters) => Promise.resolve({
-      data: filters?.request_id ? [unpriced] : [unpriced, invalidVersion, configured, malformedAmount], total: 4,
+      data: filters?.request_id ? [unpriced] : [unpriced, invalidVersion, configured, malformedAmount, subCent], total: 5,
     }));
     mockGetLogDetail.mockResolvedValue(unpriced);
     mockGetUsageAnalytics.mockResolvedValue({
@@ -204,12 +205,13 @@ describe('DeveloperConsolePage', () => {
     renderPage();
     expect(await screen.findByText('RPM 60 / RPS 10 / TPM Not configured')).toBeVisible();
     const recent = screen.getByText('Recent calls').closest('section')!;
-    expect(within(recent).getAllByText('¥0.000000')).toHaveLength(3);
+    expect(within(recent).getAllByText('¥0.00')).toHaveLength(3);
+    expect(within(recent).getByText('Less than ¥0.01')).toBeVisible();
     expect(within(recent).getAllByText('Unpriced · Cost observation')).toHaveLength(1);
     expect(within(recent).getByText('Charge amount unavailable')).toBeVisible();
     const myUsage = screen.getByText('My model usage').closest('section')!;
     expect(within(myUsage).getByText('Recorded charges')).toBeVisible();
-    expect(within(myUsage).getByText('¥0.000000')).toBeVisible();
+    expect(within(myUsage).getByText('¥0.00')).toBeVisible();
     expect(within(myUsage).queryByText('Unpriced · Cost observation')).toBeNull();
 
     const lookup = screen.getByText('Find a request').closest('section')!;
@@ -229,7 +231,7 @@ describe('DeveloperConsolePage', () => {
     await screen.findByText('个人用量加载失败');
     const metrics = screen.getByText('已记录扣费', { selector: '.ur-metric-label' }).closest<HTMLElement>('.ur-metric')!;
     expect(within(metrics).getByText('扣费金额不可用')).toBeVisible();
-    expect(within(metrics).queryByText('¥0.030000')).toBeNull();
+    expect(within(metrics).queryByText('¥0.03')).toBeNull();
   });
 
   it.each([
@@ -237,10 +239,11 @@ describe('DeveloperConsolePage', () => {
     [undefined, 'delivery_prepared', undefined, '0', '扣费待确认', false],
     [undefined, 'settlement_pending_recovery', undefined, '0', '扣费待确认', false],
     [undefined, 'cancellation_failed_no_billable_output', undefined, '0', '扣费待确认', false],
-    [undefined, undefined, 'uo1_short', '0', '¥0.000000', false],
-    [undefined, 'settled', UNPRICED_VERSION, '0', '¥0.000000', true],
-    [undefined, 'settled', undefined, '1200', '¥0.001200', false],
-    [undefined, 'settled_partial_stream', undefined, '90071992547409931234', '¥90071992547409.931234', false],
+    [undefined, undefined, 'uo1_short', '0', '¥0.00', false],
+    [undefined, 'settled', UNPRICED_VERSION, '0', '¥0.00', true],
+    [undefined, 'settled', undefined, '1200', '低于 ¥0.01', false],
+    [undefined, 'settled', undefined, '-9999', '负向金额不足 ¥0.01', false],
+    [undefined, 'settled_partial_stream', undefined, '90071992547409931234', '¥90071992547409.93', false],
     [undefined, undefined, undefined, undefined, '扣费金额不可用', false],
     [undefined, undefined, undefined, '1.25', '扣费金额不可用', false],
   ])('represents debugger charges from response evidence (%s, %s, %s, %s)', async (finality, billingStatus, version, micros, expected, unpriced) => {
@@ -260,7 +263,7 @@ describe('DeveloperConsolePage', () => {
       const result = (await screen.findByText('synthetic result')).closest('.ur-playground-result')!;
       expect(within(result as HTMLElement).getByText(expected)).toBeVisible();
       expect(Boolean(within(result as HTMLElement).queryByText('未定价 · 成本观察'))).toBe(unpriced);
-      if (expected === '扣费待确认') expect(within(result as HTMLElement).queryByText('¥0.000000')).toBeNull();
+      if (expected === '扣费待确认') expect(within(result as HTMLElement).queryByText('¥0.00')).toBeNull();
       if (billingStatus === 'settled_partial_stream') expect(within(result as HTMLElement).getByText('流式响应部分交付')).toBeVisible();
     } finally {
       fetchMock.mockRestore();
@@ -386,7 +389,7 @@ describe('DeveloperConsolePage', () => {
   });
 
   it.each([
-    ['settled', '1200', '¥0.001200'],
+    ['settled', '1200', '低于 ¥0.01'],
     ['settlement_pending_recovery', '0', '扣费待确认'],
   ])('shows usage from a %s stream without fabricating a charge', async (billingStatus, micros, expected) => {
     const encoder = new TextEncoder();
@@ -431,7 +434,7 @@ describe('DeveloperConsolePage', () => {
         expect(within(result).queryByText('未定价 · 成本观察')).toBeNull();
       } else {
         expect(within(result).getByText('未定价 · 成本观察')).toBeVisible();
-        expect(within(result).queryByText('¥0.000000')).toBeNull();
+        expect(within(result).queryByText('¥0.00')).toBeNull();
       }
       expect(screen.getByText('finish_reason：stop')).toBeTruthy();
       expect(screen.getByText('13 tokens')).toBeTruthy();
@@ -690,8 +693,8 @@ describe('DeveloperConsolePage', () => {
     expect(screen.getByText('RPM 60 / RPS 10 / TPM 未配置')).toBeTruthy();
     expect(screen.getByText('Migrate to gpt-4.1-mini')).toBeTruthy();
     expect(screen.getByText('req-001')).toBeTruthy();
-    expect(screen.getAllByText('¥0.780000').length).toBeGreaterThan(0);
-    expect(screen.getByText('¥0.030000')).toBeTruthy();
+    expect(screen.getAllByText('¥0.78').length).toBeGreaterThan(0);
+    expect(screen.getByText('¥0.03')).toBeTruthy();
     expect(screen.getByText('请求调试台')).toBeTruthy();
     expect(screen.getByText('常用兼容接口')).toBeTruthy();
     expect(screen.getByText('仅在项目有已启用向量模型时生成向量')).toBeTruthy();

@@ -198,6 +198,22 @@ describe('WalletPage', () => {
     expect(screen.getByText(/冻结中: ¥50.00/)).toBeTruthy();
   });
 
+  it('keeps a positive sub-cent wallet balance distinct from zero in both languages', async () => {
+    mockGetWallet.mockResolvedValue({
+      ...BILLING_WALLET, balance_micros: '9999', granted_balance_micros: '0', frozen_micros: '0',
+    });
+    render(<WalletPage />);
+
+    expect(await screen.findByText(/当前可用: 低于 ¥0\.01/)).toBeVisible();
+    expect(screen.getByText(/冻结中: ¥0\.00/)).toBeVisible();
+    try {
+      act(() => setLocale('en-US'));
+      expect(screen.getByText(/Available: Less than ¥0\.01/)).toBeVisible();
+    } finally {
+      act(() => setLocale('zh-CN'));
+    }
+  });
+
   it('binds a platform wallet to the canonical customer without an organization selector', async () => {
     useAuthStore.setState({
       user: {
@@ -262,16 +278,18 @@ describe('WalletPage', () => {
   it('shows recorded amounts by transaction type in Chinese and English', async () => {
     const cases = [
       ['settle', '180000', '客户扣费', 'Customer charge', '¥0.18', 'cost'],
+      ['settle', '9999', '客户扣费', 'Customer charge', '低于 ¥0.01', 'cost', 'Less than ¥0.01'],
       ['settle', '0', '客户扣费', 'Customer charge', '¥0.00', 'default'],
       ['adjust', '200000', '现金调增', 'Cash balance increase', '¥0.20', 'income'],
       ['adjust', '-70000', '现金调减', 'Cash balance decrease', '¥-0.07', 'cost'],
+      ['adjust', '-1', '现金调减', 'Cash balance decrease', '负向金额不足 ¥0.01', 'cost', 'Negative amount under ¥0.01'],
       ['adjust', '0', '现金调整', 'Cash adjustment', '¥0.00', 'default'],
       ['freeze', '100000', '请求冻结', 'Request reservation', '¥0.10', 'warning'],
       ['reserve', '100000', '请求冻结', 'Request reservation', '¥0.10', 'warning'],
       ['cancel', '100000', '冻结释放', 'Reservation release', '¥0.10', 'income'],
       ['topup', '300000', '现金入账', 'Cash credit', '¥0.30', 'income'],
       ['grant', '400000', '赠送额度', 'Promotional credit', '¥0.40', 'income'],
-      ['other_event', '1', 'other_event', 'other_event', '¥0.000001', 'default'],
+      ['other_event', '10000', 'other_event', 'other_event', '¥0.01', 'default'],
     ];
     mockGetWalletTransactions.mockResolvedValue({
       data: cases.map(([type, amount_micros], index) => ({
@@ -293,7 +311,10 @@ describe('WalletPage', () => {
     try {
       act(() => setLocale('en-US'));
       expect(screen.getByRole('columnheader', { name: 'Recorded amount' })).toBeTruthy();
-      cases.forEach(([_type, _amount, _zh, en], index) => expect(rows[index]).toHaveTextContent(en));
+      cases.forEach(([_type, _amount, _zh, en, display, tone, englishDisplay], index) => {
+        expect(rows[index]).toHaveTextContent(en);
+        expect(rows[index]?.querySelector(`.ur-money-${tone}`)).toHaveTextContent(englishDisplay ?? display);
+      });
     } finally {
       act(() => setLocale('zh-CN'));
     }

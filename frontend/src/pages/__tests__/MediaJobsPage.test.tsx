@@ -294,9 +294,11 @@ describe('MediaJobsPage', () => {
 
   it.each([
     { amount: '250000', display: '¥0.25' },
+    { amount: '10000', display: '¥0.01' },
+    { amount: '9999', display: '低于 ¥0.01', englishDisplay: 'Less than ¥0.01' },
     { amount: '0', display: '¥0.00' },
-    { amount: '9007199254740993', display: '¥9007199254.740993' },
-  ])('shows a settled customer charge of $amount micros in both languages', async ({ amount, display }) => {
+    { amount: '9007199254740993', display: '¥9007199254.74' },
+  ])('shows a settled customer charge of $amount micros in both languages', async ({ amount, display, englishDisplay = display }) => {
     useAuthStore.setState({ user: { id: 2, username: 'project-reader', role: 'member', org_id: 1 } });
     mocks.getProjects.mockResolvedValue({ data: [
       { id: 7, org_id: 1, name: 'Own project', status: 'active', current_user_membership_role: 'project_viewer' },
@@ -323,12 +325,13 @@ describe('MediaJobsPage', () => {
     const english = within(screen.getByRole('region', { name: 'Charge facts' }));
     expect(english.getByText('Settled')).toBeTruthy();
     expect(english.getByText('Customer charge')).toBeTruthy();
-    expect(english.getByText(display, { exact: true }).parentElement).toHaveTextContent(`${display} CNY`);
+    expect(english.getByText(englishDisplay, { exact: true }).parentElement).toHaveTextContent(`${englishDisplay} CNY`);
     expect(mocks.getMediaJobs).toHaveBeenCalledExactlyOnceWith(7, 1);
   });
 
   it.each([
     { amount_micros: '0250000' },
+    { amount_micros: '-1' },
     { amount_micros: undefined },
     { currency: 'USD' },
     { settlement_ref: undefined },
