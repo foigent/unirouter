@@ -899,9 +899,15 @@ func resolveModelCapabilityProbeResponseValidator(snapshot modelCapabilitySnapsh
 			outcome.PromptTokens, outcome.CompletionTokens, outcome.TotalTokens = int64(usage.PromptTokens), int64(usage.CompletionTokens), int64(usage.TotalTokens)
 			return outcome
 		}
-	case modelcapabilityqualification.PlainChatReasoningProbeID:
+	case modelcapabilityqualification.PlainChatReasoningProbeID,
+		modelcapabilityqualification.DeepSeekFlashDefaultEffortProbeID,
+		modelcapabilityqualification.MiniMaxM31FlashDefaultReasoningProbeID:
+		observe := modelcapabilityqualification.ObservePlainChatReasoning
+		if snapshot.ProbeContractID != modelcapabilityqualification.PlainChatReasoningProbeID {
+			observe = modelcapabilityqualification.ObserveDefaultChatReasoning
+		}
 		return func(_ context.Context, _ adapters.Adapter, response *http.Response, outcome modelCapabilityProbeOutcome, _ time.Time) modelCapabilityProbeOutcome {
-			usage, size, err := modelcapabilityqualification.ObservePlainChatReasoning(snapshot.DataBinding, response.Header.Get("Content-Type"), response.Body)
+			usage, size, err := observe(snapshot.DataBinding, response.Header.Get("Content-Type"), response.Body)
 			outcome.ResponseBytes = size
 			if err != nil {
 				outcome.ReasonCode = "provider_reasoning_contract_invalid"
@@ -1165,7 +1171,9 @@ func buildModelCapabilityProbeRequestBody(snapshot modelCapabilitySnapshot) ([]b
 	if snapshot.Definition.Digest() != "" {
 		proDefaultEffort := snapshot.ProbeContractID == modelcapabilityqualification.DeepSeekStreamFunctionToolsProbeContractID &&
 			snapshot.ProbeContractVersion == modelcapabilityqualification.DeepSeekProDefaultEffortProbeVersion
-		if proDefaultEffort || snapshot.ProbeContractID == modelcapabilityqualification.PlainChatReasoningProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineJPEGProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineWAVProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineTextFileProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineVideoProbeID {
+		defaultChatReasoning := snapshot.ProbeContractID == modelcapabilityqualification.DeepSeekFlashDefaultEffortProbeID ||
+			snapshot.ProbeContractID == modelcapabilityqualification.MiniMaxM31FlashDefaultReasoningProbeID
+		if proDefaultEffort || defaultChatReasoning || snapshot.ProbeContractID == modelcapabilityqualification.PlainChatReasoningProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineJPEGProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineWAVProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineTextFileProbeID || snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineVideoProbeID {
 			profile := snapshot.Definition.Profile()
 			pathMode, err := adapters.EffectiveEndpointPathMode(snapshot.AdapterType, snapshot.AdapterConfig)
 			if err != nil || modelprofile.ValidateProductBinding(profile, modelprofile.ProductBinding{
@@ -1177,6 +1185,9 @@ func buildModelCapabilityProbeRequestBody(snapshot modelCapabilitySnapshot) ([]b
 			}
 			if proDefaultEffort {
 				return modelcapabilityqualification.BuildOpenAIChatFunctionToolsProbeRequest(snapshot.DataBinding)
+			}
+			if defaultChatReasoning {
+				return modelcapabilityqualification.BuildDefaultChatReasoningProbeRequest(snapshot.DataBinding)
 			}
 			if snapshot.ProbeContractID == modelcapabilityqualification.ChatInlineJPEGProbeID {
 				if len(snapshot.imageChallenge.Body) == 0 {
