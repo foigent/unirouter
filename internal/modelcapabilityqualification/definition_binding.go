@@ -23,15 +23,17 @@ var dataProbeImplementations = map[string]func(Binding, modelprofile.Profile) bo
 	NativeInlineJPEGProbeContractID + "@1.0.0": func(b Binding, p modelprofile.Profile) bool {
 		return modelprofile.NativeInlineJPEGProfile(p) && b.CapabilityID == modelprofile.CapabilityVision && p.UpstreamModelIDs[0] == b.ExpectedUpstreamModel
 	},
-	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGProbeVersion:                               chatInlineJPEGComposition,
-	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGDeepSeek128Version:                         chatInlineJPEGComposition,
-	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGDeepSeekGridVersion:                        chatInlineJPEGComposition,
-	PlainChatReasoningProbeID + "@" + PlainChatReasoningProbeVersion:                       plainChatReasoningComposition,
-	DeepSeekProviderCompletionProbeContractID + "@1.0.0":                                   validExistingFamilyStreamComposition,
-	DeepSeekProviderCompletionProbeContractID + "@" + DeepSeekMeaningfulStreamProbeVersion: validExistingFamilyStreamComposition,
-	QwenStreamFunctionToolsProbeContractID + "@" + QwenHybridStreamToolsProbeVersion:       validQwenStreamComposition,
-	QwenStreamFunctionToolsProbeContractID + "@1.0.0":                                      validQwenStreamComposition,
-	QwenProviderCompletionProbeContractID + "@1.0.0":                                       validQwenStreamComposition,
+	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGProbeVersion:                                   chatInlineJPEGComposition,
+	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGDeepSeek128Version:                             chatInlineJPEGComposition,
+	ChatInlineJPEGProbeID + "@" + ChatInlineJPEGDeepSeekGridVersion:                            chatInlineJPEGComposition,
+	MiniMaxM31FlashDefaultReasoningProbeID + "@" + MiniMaxM31FlashDefaultReasoningProbeVersion: miniMaxM31FlashDefaultReasoningComposition,
+	DeepSeekFlashDefaultEffortProbeID + "@" + DeepSeekFlashDefaultEffortProbeVersion:           deepSeekFlashDefaultEffortComposition,
+	PlainChatReasoningProbeID + "@" + PlainChatReasoningProbeVersion:                           plainChatReasoningComposition,
+	DeepSeekProviderCompletionProbeContractID + "@1.0.0":                                       validExistingFamilyStreamComposition,
+	DeepSeekProviderCompletionProbeContractID + "@" + DeepSeekMeaningfulStreamProbeVersion:     validExistingFamilyStreamComposition,
+	QwenStreamFunctionToolsProbeContractID + "@" + QwenHybridStreamToolsProbeVersion:           validQwenStreamComposition,
+	QwenStreamFunctionToolsProbeContractID + "@1.0.0":                                          validQwenStreamComposition,
+	QwenProviderCompletionProbeContractID + "@1.0.0":                                           validQwenStreamComposition,
 	MiniMaxM27StreamFunctionToolsProbeContractID + "@2.0.0": func(b Binding, p modelprofile.Profile) bool {
 		return compatibleMiniMaxM2OptionalStreamCache(p) && streamToolCapability(b.CapabilityID)
 	},

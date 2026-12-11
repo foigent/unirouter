@@ -4,6 +4,13 @@ All product releases follow Semantic Versioning (`MAJOR.MINOR.PATCH`). Deploymen
 artifacts additionally retain an immutable runtime version and exact Git commit;
 those build identities do not replace the product version.
 
+## [1.17.8] - 2026-12-11
+
+### Fixed
+
+- Qualify the DeepSeek Flash default reasoning effort separately from streamed tools, so explicitly non-thinking ordinary Chat can be published with that one approval.
+- Qualify the MiniMax M3.1 Flash default split reasoning separately from streamed tools.
+
 ## [1.17.7] - 2026-12-09
 
 ### Fixed
