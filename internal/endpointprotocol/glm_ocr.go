@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -12,6 +13,9 @@ const (
 	GLMOCR         = "glm-ocr"
 	GLMOCREndpoint = "/api/paas/v4/layout_parsing"
 )
+
+// The probe and the ordinary media worker already retain these internal IDs.
+var glmOCRRequestCorrelation = regexp.MustCompile(`^(?:op|mediajob)_[0-9a-f]{32}$`)
 
 type glmOCRProfile struct{}
 
@@ -42,9 +46,13 @@ func (p glmOCRProfile) BuildRequest(ctx context.Context, input BuildInput) (*htt
 	if _, err := DecodeOCRInputPNG(r.InputMedia); err != nil {
 		return nil, nil, err
 	}
-	wire, err := json.Marshal(map[string]any{
+	providerBody := map[string]any{
 		"model": GLMOCR, "file": r.InputMedia, "return_crop_images": false, "need_layout_visualization": false,
-	})
+	}
+	if glmOCRRequestCorrelation.MatchString(input.RequestID) {
+		providerBody["request_id"] = input.RequestID
+	}
+	wire, err := json.Marshal(providerBody)
 	if err != nil {
 		return nil, nil, protocolError(ErrInvalidRequest, "request_encoding_failed")
 	}
