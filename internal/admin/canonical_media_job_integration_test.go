@@ -615,12 +615,14 @@ VALUES($1,$2,$3,$4,'serving','receiving',clock_timestamp()+interval '1 hour')`, 
 			{`{"error":{"code":"1210","message":"synthetic-sensitive-response"}}`, "glm_ocr_invalid_parameters"},
 			{`{"error":{"code":"1210","code":"1210","message":"synthetic-sensitive-response"}}`, "provider_http_error"},
 			{`{"error":{"code":"9999","message":"synthetic-sensitive-response"}}`, "provider_http_error"},
+			{`{"error":{"message":"synthetic-sensitive-response"}}`, "provider_http_error"},
 		} {
 			glmProbeFailure = bad.wire
 			refused := serveProbe()
 			require.False(t, refused.Success)
 			require.False(t, refused.OperationAdvanced)
 			require.Equal(t, bad.reason, refused.ReasonCode)
+			require.Equal(t, bad.reason, refused.ProviderReasonCode)
 			redacted, err := json.Marshal(refused)
 			require.NoError(t, err)
 			require.NotContains(t, string(redacted), "synthetic-sensitive-response")
@@ -1537,14 +1539,20 @@ func ocrFixtureResult(text string, glm bool) string {
 func readOCRFixtureInput(req *http.Request, glm bool) ([]byte, error) {
 	if glm {
 		var wire struct {
-			Model  string
-			File   string
-			Crop   *bool `json:"return_crop_images"`
-			Layout *bool `json:"need_layout_visualization"`
+			Model     string
+			File      string
+			RequestID string `json:"request_id"`
+			Crop      *bool  `json:"return_crop_images"`
+			Layout    *bool  `json:"need_layout_visualization"`
 		}
 		if json.NewDecoder(req.Body).Decode(&wire) != nil || wire.Model != endpointprotocol.GLMOCR ||
 			wire.Crop == nil || *wire.Crop || wire.Layout == nil || *wire.Layout {
 			return nil, errors.New("invalid original GLM OCR envelope")
+		}
+		nativeID := req.Header.Get("X-Client-Request-Id")
+		if wire.RequestID != nativeID || !endpointprotocol.ValidMediaTaskID(nativeID) ||
+			!(strings.HasPrefix(nativeID, "op_") || strings.HasPrefix(nativeID, "mediajob_")) {
+			return nil, errors.New("GLM OCR body request_id does not bind the native operation")
 		}
 		return endpointprotocol.DecodeOCRInputPNG(wire.File)
 	}

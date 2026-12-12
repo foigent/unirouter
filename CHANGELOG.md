@@ -4,6 +4,12 @@ All product releases follow Semantic Versioning (`MAJOR.MINOR.PATCH`). Deploymen
 artifacts additionally retain an immutable runtime version and exact Git commit;
 those build identities do not replace the product version.
 
+## [1.17.9] - 2026-12-12
+
+### Fixed
+
+- Send the UniRouter operation or media job identifier in the GLM OCR request body for provider-side correlation.
+
 ## [1.17.8] - 2026-12-11
 
 ### Fixed
