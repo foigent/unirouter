@@ -152,12 +152,13 @@ func TestCurrentKimiAndGLMProjectBillingWithOriginalCompletedFeedIntegration(t *
 	journal, err := outbox.New(pool, outbox.DefaultOptions())
 	require.NoError(t, err)
 	bill.SetOutbox(journal)
-	for _, event := range []string{outbox.EventBillingUsagePrepared, outbox.EventBillingSettled, outbox.EventBillingUsagePreparedV1, outbox.EventBillingSettledV1} {
+	for _, event := range []string{outbox.EventBillingUsagePrepared, outbox.EventBillingSettled, outbox.EventBillingUsagePreparedV1, outbox.EventBillingSettledV1, outbox.EventBillingCancelled, outbox.EventBillingCancelledV1} {
 		require.NoError(t, journal.RegisterHandler(event, bill.ProcessUsageJournalEvent))
 	}
 	planner, err := modelrouting.NewPlanner(pool, policy)
 	require.NoError(t, err)
-	coordinator, err := modelexecution.New(pool, bill, modelexecution.DefaultConfig())
+	attempts := &kimiCompetingAttemptLedger{Billing: bill}
+	coordinator, err := modelexecution.New(pool, attempts, modelexecution.DefaultConfig())
 	require.NoError(t, err)
 	relay := gateway.NewRelay(pool, nil, nil, bill, nil, h.encKey)
 	require.NoError(t, relay.SetModelExecutionRuntime(modelrouting.ModeCanonical, planner, coordinator, policy))
@@ -169,6 +170,26 @@ func TestCurrentKimiAndGLMProjectBillingWithOriginalCompletedFeedIntegration(t *
 	relay.SetGuardrail(guard)
 	resolver, err := middleware.NewClientIPResolver(nil)
 	require.NoError(t, err)
+	callGateway := func(handler http.HandlerFunc, path, payload, intent string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+projectKey)
+		r.Header.Set(middleware.ChatUpstreamAttemptsHeader, "1")
+		r.Header.Set(middleware.IdempotencyKeyHeader, intent)
+		r = r.WithContext(runtimegeneration.WithIdentity(r.Context(), identity))
+		w := httptest.NewRecorder()
+		if path == "/v1/chat/completions/preflight" {
+			// Same fixed operation mapping as the production preflight mount.
+			r.URL.Path, r.URL.RawPath = "/v1/chat/completions", ""
+		}
+		retain := payloadpolicy.RequestMiddleware(payloadpolicy.MustNewBudget(payloadpolicy.DefaultLimits()), payloadpolicy.ProfileChatRequest, middleware.GetOrgIDFromContext)
+		authenticate := middleware.GatewayAuthWithAgentCapabilitiesAndClientIP(pool, localTextKeyHash, nil, resolver)
+		guarded := middleware.StrictJSONIngress(middleware.UpstreamAttemptPolicy(handler))
+		middleware.OperationIdentityWithSecret("kimi-text-fixture-operation")(middleware.GatewayAuthAcrossBufferedBody(authenticate, retain)(guarded)).ServeHTTP(w, r)
+		return w
+	}
+
 	var browserCases []localTextViewerCase
 	for _, record := range profiles {
 		t.Run(record.model, func(t *testing.T) {
@@ -201,40 +222,32 @@ func TestCurrentKimiAndGLMProjectBillingWithOriginalCompletedFeedIntegration(t *
 			body, err := json.Marshal(map[string]any{"model": record.model, "messages": []map[string]string{{"role": "user", "content": prompt}}, "stream": true,
 				"stream_options": map[string]bool{"include_usage": true}, outputField: maxOutput})
 			require.NoError(t, err)
-			callGateway := func(handler http.HandlerFunc, path string, payload string) *httptest.ResponseRecorder {
-				r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
-				r.RemoteAddr = "127.0.0.1:12345"
-				r.Header.Set("Content-Type", "application/json")
-				r.Header.Set("Authorization", "Bearer "+projectKey)
-				r.Header.Set(middleware.ChatUpstreamAttemptsHeader, "1")
-				r.Header.Set(middleware.IdempotencyKeyHeader, "kimi-text-"+record.model)
-				r = r.WithContext(runtimegeneration.WithIdentity(r.Context(), identity))
-				w := httptest.NewRecorder()
-				if path == "/v1/chat/completions/preflight" {
-					// Same fixed operation mapping as the production preflight mount.
-					r.URL.Path, r.URL.RawPath = "/v1/chat/completions", ""
-				}
-				retain := payloadpolicy.RequestMiddleware(payloadpolicy.MustNewBudget(payloadpolicy.DefaultLimits()), payloadpolicy.ProfileChatRequest, middleware.GetOrgIDFromContext)
-				authenticate := middleware.GatewayAuthWithAgentCapabilitiesAndClientIP(pool, localTextKeyHash, nil, resolver)
-				guarded := middleware.StrictJSONIngress(middleware.UpstreamAttemptPolicy(handler))
-				middleware.OperationIdentityWithSecret("kimi-text-fixture-operation")(middleware.GatewayAuthAcrossBufferedBody(authenticate, retain)(guarded)).ServeHTTP(w, r)
-				return w
-			}
 			if record.provider == "kimi" {
 				// The current published contract admits implicit default cache; a
 				// future 1h mode needs a single frozen TTL-specific price authority.
 				explicit := strings.TrimSuffix(string(body), "}") + `,"prompt_cache_options":{"mode":"implicit","ttl":"1h"}}`
-				got := callGateway(relay.HandleChatPreflight, "/v1/chat/completions/preflight", explicit)
+				got := callGateway(relay.HandleChatPreflight, "/v1/chat/completions/preflight", explicit, "kimi-text-"+record.model)
 				require.Equal(t, http.StatusOK, got.Code, got.Body.String())
 				require.Contains(t, got.Body.String(), `"locally_admissible":false`)
 				require.NotContains(t, got.Body.String(), `"unsupported_output_parameter"`)
 				require.Zero(t, sentCount)
 			}
-			preflight := callGateway(relay.HandleChatPreflight, "/v1/chat/completions/preflight", string(body))
+			preflight := callGateway(relay.HandleChatPreflight, "/v1/chat/completions/preflight", string(body), "kimi-text-"+record.model)
 			require.Equal(t, http.StatusOK, preflight.Code, preflight.Body.String())
 			require.Contains(t, preflight.Body.String(), `"locally_admissible":true`)
 			require.Zero(t, sentCount)
-			result := callGateway(relay.HandleChatCompletion, "/v1/chat/completions", string(body))
+			var healthWrites int
+			if record.model == "kimi-k3" {
+				attempts.before = func(ctx context.Context, deploymentID int64) error {
+					healthWrites++
+					return kimiFixtureCompetingHealthWrite(ctx, pool, deploymentID)
+				}
+			}
+			result := callGateway(relay.HandleChatCompletion, "/v1/chat/completions", string(body), "kimi-text-"+record.model)
+			attempts.before = nil
+			if record.model == "kimi-k3" {
+				require.Equal(t, 1, healthWrites, "health write must not consume the serialization retry")
+			}
 			require.Equal(t, http.StatusOK, result.Code, result.Body.String())
 			require.Contains(t, result.Body.String(), `"content":"OK"`)
 			require.Contains(t, result.Body.String(), "[DONE]")
@@ -317,6 +330,110 @@ func TestCurrentKimiAndGLMProjectBillingWithOriginalCompletedFeedIntegration(t *
 	require.Equal(t, end.NextCursor, replayEnd.NextCursor)
 	writeCurrentTextFixtureEvidence(t, "completed-after.json", empty)
 	verifyCurrentTextFixtureBrowser(t, h, pool, org, project, author, viewer, browserCases)
+
+	t.Run("reject_newer_failed_probe", func(t *testing.T) {
+		var competingWrites, sentCount int
+		attempts.before = func(ctx context.Context, deploymentID int64) error {
+			competingWrites++
+			return kimiFixtureCompetingFailedProbe(ctx, pool, deploymentID)
+		}
+		defer func() { attempts.before = nil }()
+		relay.SetProviderHTTPDoer(canonicalOperationProbeDoerFunc(func(_ *http.Request) (*http.Response, error) {
+			sentCount++
+			return nil, fmt.Errorf("a newer failed probe must prevent dispatch")
+		}))
+		result := callGateway(relay.HandleChatCompletion, "/v1/chat/completions",
+			`{"model":"kimi-k3","messages":[{"role":"user","content":"Reply with OK."}],"stream":true,"stream_options":{"include_usage":true},"max_completion_tokens":128}`,
+			"kimi-text-latest-probe-race")
+		require.Equal(t, http.StatusServiceUnavailable, result.Code, result.Body.String())
+		require.Equal(t, 1, competingWrites)
+		require.Zero(t, sentCount)
+		requestID := result.Header().Get("X-Request-ID")
+		require.NotEmpty(t, requestID)
+		_, err := journal.DrainOnce(ctx)
+		require.NoError(t, err)
+		var reserveState string
+		var reserved, refund, cancelled, settled, providerAttempts int64
+		require.NoError(t, pool.QueryRow(ctx, `
+SELECT f.status,f.frozen_amount_micros,COALESCE(f.refund_amount_micros,0),
+       (SELECT count(*) FROM transactions x WHERE x.org_id=f.org_id AND x.request_id=f.request_id AND x.type='cancel' AND x.amount_micros=f.frozen_amount_micros),
+       (SELECT count(*) FROM transactions x WHERE x.org_id=f.org_id AND x.request_id=f.request_id AND x.type='settle'),
+       (SELECT count(*) FROM billing_provider_attempts a WHERE a.org_id=f.org_id AND a.request_id=f.request_id)
+  FROM freeze_idempotency f WHERE f.org_id=$1 AND f.project_id=$2 AND f.request_id=$3`,
+			org, project, requestID).Scan(&reserveState, &reserved, &refund, &cancelled, &settled, &providerAttempts))
+		require.Equal(t, "cancelled", reserveState)
+		require.Positive(t, reserved)
+		require.Equal(t, reserved, refund)
+		require.EqualValues(t, 1, cancelled)
+		require.Zero(t, settled)
+		require.Zero(t, providerAttempts)
+		var after, held int64
+		require.NoError(t, pool.QueryRow(ctx, "SELECT balance_micros,frozen_micros FROM wallets WHERE org_id=$1", org).Scan(&after, &held))
+		require.Equal(t, available, after)
+		require.Zero(t, held)
+	})
+}
+
+// The second transaction commits after dispatch has taken its initial reads,
+// before the provider-attempt receipt insert and its authority recheck.
+type kimiCompetingAttemptLedger struct {
+	*billing.Billing
+	before func(context.Context, int64) error
+}
+
+func (l *kimiCompetingAttemptLedger) BeginProviderAttemptOwnedTx(ctx context.Context, tx pgx.Tx, start billing.ProviderAttemptStart, owner string) (bool, error) {
+	if l.before != nil {
+		if start.RouteEvidence == nil || start.RouteEvidence.DeploymentID <= 0 {
+			return false, fmt.Errorf("competing change requires a selected canonical deployment")
+		}
+		if err := l.before(ctx, start.RouteEvidence.DeploymentID); err != nil {
+			return false, err
+		}
+	}
+	return l.Billing.BeginProviderAttemptOwnedTx(ctx, tx, start, owner)
+}
+
+func kimiFixtureCompetingHealthWrite(ctx context.Context, pool *pgxpool.Pool, deploymentID int64) error {
+	tag, err := pool.Exec(ctx, `UPDATE model_deployments SET updated_at=clock_timestamp()
+		WHERE id=$1 AND admin_state='enabled' AND circuit_state='healthy'`, deploymentID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("expected one competing healthy deployment write")
+	}
+	return nil
+}
+
+func kimiFixtureCompetingFailedProbe(ctx context.Context, pool *pgxpool.Pool, deploymentID int64) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	operation := string(modeloperation.IDChatCompletions)
+	// Native probe persistence locks exactly this operation before appending.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM model_deployment_operations
+		WHERE deployment_id=$1 AND operation_id=$2 FOR UPDATE`, deploymentID, operation); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `
+INSERT INTO model_deployment_probes (
+deployment_id,connection_id,operation_id,probe_profile_id,probe_profile_version,upstream_model,
+reported_model,connection_revision,deployment_revision,credential_binding_id,credential_state_revision,
+success,status_code,source_kind,source_ref,source_fingerprint,tested_at)
+SELECT deployment_id,connection_id,operation_id,probe_profile_id,probe_profile_version,upstream_model,
+reported_model,connection_revision,deployment_revision,credential_binding_id,credential_state_revision,
+false,400,source_kind,source_ref||'-failed','sha256:'||repeat('e',64),clock_timestamp()
+FROM model_deployment_probes WHERE deployment_id=$1 AND operation_id=$2 ORDER BY tested_at DESC,probe_id DESC LIMIT 1`,
+		deploymentID, operation)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("expected one competing failed probe")
+	}
+	return tx.Commit(ctx)
 }
 
 func publishCurrentKimiFixtureDefinitions(t *testing.T, pool *pgxpool.Pool, migrations string) map[string]modelprofile.Definition {

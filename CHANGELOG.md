@@ -4,6 +4,12 @@ All product releases follow Semantic Versioning (`MAJOR.MINOR.PATCH`). Deploymen
 artifacts additionally retain an immutable runtime version and exact Git commit;
 those build identities do not replace the product version.
 
+## [1.17.10] - 2026-12-15
+
+### Fixed
+
+- Prevent concurrent health updates from interrupting ordinary Kimi K3 text streams on qualified releases while continuing to reject stale route and probe evidence.
+
 ## [1.17.9] - 2026-12-12
 
 ### Fixed
