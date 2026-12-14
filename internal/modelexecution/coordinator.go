@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,8 +20,10 @@ import (
 	"github.com/uniroute/unirouter/internal/billing"
 	"github.com/uniroute/unirouter/internal/executionevidence"
 	"github.com/uniroute/unirouter/internal/modeloperation"
+	"github.com/uniroute/unirouter/internal/modelprofile"
 	"github.com/uniroute/unirouter/internal/modelqualification"
 	"github.com/uniroute/unirouter/internal/modelrouting"
+	"github.com/uniroute/unirouter/internal/releaseexecution"
 	"github.com/uniroute/unirouter/internal/runtimegeneration"
 	"github.com/uniroute/unirouter/internal/schemaauthority"
 )
@@ -28,7 +31,7 @@ import (
 var credentialRefPattern = regexp.MustCompile(`^cred_[a-z0-9][a-z0-9_-]{7,66}$`)
 
 // Authorize revalidates one already-selected route and opens its immutable
-// provider-attempt receipt in one read-write Repeatable Read transaction. A
+// provider-attempt receipt in one read-write transaction. A
 // successful commit is the sole authority returned to the caller to dispatch.
 func (c *Coordinator) Authorize(
 	ctx context.Context,
@@ -133,9 +136,64 @@ func (request preparedRequest) usesLockedPublicDispatch() bool {
 		len(request.evidence.CapabilityEvidence) == 0
 }
 
+// The healthy Kimi K3 text stream revalidates its sealed Release and both
+// required capability decisions under the existing route locks. Read Committed
+// lets dispatch observe benign health updates without missing newly appended
+// probe evidence after the operation row has been locked.
+func (request preparedRequest) usesLockedKimiK3StreamDispatch() bool {
+	const (
+		k3ToolsDefinition = "41a2473163eae8e456503035b76e2d98a261167fc172a427b43f970c1d2713ff"
+		k3CacheDefinition = "3ad75f29fe7dd199de0d9547ba1d1071ae4ce08680461547b483b291c352f8a3"
+	)
+	definition := request.plan.Definition.Digest()
+	if definition != k3ToolsDefinition && definition != k3CacheDefinition {
+		return false
+	}
+	snapshot := request.plan.ReleaseExecution
+	if request.publicEvidence != nil ||
+		request.evidence.AuthorityMode != executionevidence.ModeCanonical ||
+		request.evidence.ExecutionContractSource != executionevidence.ContractSourceCanonicalProfile ||
+		request.plan.ModelOperationID != string(modeloperation.IDChatCompletions) ||
+		request.identity.Endpoint != modeloperation.PathChatCompletions ||
+		request.route.Provider != "kimi" || request.route.UpstreamModel != "kimi-k3" ||
+		request.route.BaseURL != "https://api.moonshot.cn/v1" ||
+		snapshot == nil || snapshot.ProfileDefinitionDigest != definition ||
+		request.plan.RuntimeReleaseID <= 0 || request.plan.SlotVersion <= 0 ||
+		request.plan.RuntimeStage != "active" || request.route.RequiresProbe {
+		return false
+	}
+	expected := [...]struct{ capability, origin string }{
+		{modelprofile.CapabilityReasoning, modelrouting.CapabilityOriginProviderDefault},
+		{modelprofile.CapabilityStreaming, modelrouting.CapabilityOriginExplicitRequest},
+	}
+	requirements := request.plan.CapabilityRequirements
+	evidence := request.evidence.CapabilityEvidence
+	if !slices.Equal(request.plan.RequiredCapabilities, []string{expected[0].capability, expected[1].capability}) ||
+		len(requirements) != len(expected) || len(evidence) != len(expected) {
+		return false
+	}
+	for index, want := range expected {
+		requirement, entry := requirements[index], evidence[index]
+		approvalID, validApproval := capabilityApprovalID(entry.EvidenceRef)
+		if requirement.CapabilityID != want.capability || requirement.FunctionToolChoice != nil ||
+			!slices.Equal(requirement.Origins, []string{want.origin}) || entry.CapabilityID != want.capability ||
+			entry.SupportState != "enabled" || entry.EvidenceState != "production_approved" ||
+			!validApproval || approvalID != entry.Revision ||
+			!slices.ContainsFunc(snapshot.CapabilityPins, func(pin releaseexecution.CapabilityPin) bool {
+				return pin.DeploymentID == request.evidence.DeploymentID &&
+					pin.OperationID == request.plan.ModelOperationID &&
+					pin.CapabilityID == want.capability && pin.ApprovalID == approvalID &&
+					pin.DecisionContract == releaseexecution.DecisionContract
+			}) {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Coordinator) authorizeOnce(ctx context.Context, request preparedRequest) (Decision, transactionRetry, error) {
 	isolation := pgx.RepeatableRead
-	if request.usesLockedPublicDispatch() {
+	if request.usesLockedPublicDispatch() || request.usesLockedKimiK3StreamDispatch() {
 		isolation = pgx.ReadCommitted
 	}
 	tx, err := c.database.BeginTx(ctx, pgx.TxOptions{IsoLevel: isolation, AccessMode: pgx.ReadWrite})
